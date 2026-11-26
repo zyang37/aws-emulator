@@ -248,10 +248,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // of this function's own allocations are counted twice.
         let requested = input.reserved_concurrent_executions;
         let committed_elsewhere = store
-            .reserved_concurrency_except(Some(&reference.name))
-            .saturating_add(
-                store.unreserved_provisioned_concurrency_except(Some((&reference.name, None))),
-            );
+            .reserved_concurrency_except(&region, Some(&reference.name))
+            .saturating_add(store.unreserved_provisioned_concurrency_except(
+                &region,
+                Some((&reference.name, None)),
+            ));
         let unreserved = crate::state::CONCURRENT_EXECUTIONS_LIMIT
             .saturating_sub(committed_elsewhere.saturating_add(requested));
         if unreserved < crate::state::MIN_UNRESERVED_CONCURRENT_EXECUTIONS {
@@ -270,8 +271,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // initialised — so the remedy it points at is releasing provisioned concurrency
         // rather than raising the reservation.
         let provisioned = store
-            .functions
-            .get(&reference.name)
+            .function(&region, &reference.name)
             .map_or(0, |record| record.provisioned_concurrency_except(None));
         if requested < provisioned {
             return Err(invalid_parameter(
@@ -283,7 +283,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ));
         }
 
-        let Some(record) = store.functions.get_mut(&reference.name) else {
+        let Some(record) = store.function_mut(&region, &reference.name) else {
             return Err(PutFunctionConcurrencyErrorModeled::ServiceException(
                 ServiceException {
                     r#type: None,

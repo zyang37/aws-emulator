@@ -134,9 +134,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // The input carries no members and the answer depends on no request
-        // metadata: this operation reports the account's own limits and usage.
-        let _ = (&input, ctx);
+        // The input carries no members: this operation reports the account's own limits
+        // and usage in the Region the request was sent to.
+        let _ = &input;
+        let region = crate::state::request_region(ctx);
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(GetAccountSettingsErrorModeled::ServiceException(ServiceException {
                 r#type: None,
@@ -146,7 +147,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         // A pure report — "Retrieves details about your account's limits and usage
-        // in an Amazon Web Services Region" — so nothing here writes. `AccountUsage`
+        // in an Amazon Web Services Region" — so nothing here writes, and only that
+        // Region's functions are counted. `AccountUsage`
         // counts the stored functions and the storage their deployment packages
         // use; `AccountLimit` carries the account's quotas, with
         // `UnreservedConcurrentExecutions` reduced by every allocation those same
@@ -156,9 +158,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // functions is configured with a runtime Lambda no longer supports.
         let store = state.lock();
         Ok(GetAccountSettingsOutput {
-            account_limit: Some(store.account_limit()),
-            account_usage: Some(store.account_usage()),
-            has_function_with_deprecated_runtime: store.has_function_with_deprecated_runtime(),
+            account_limit: Some(store.account_limit(&region)),
+            account_usage: Some(store.account_usage(&region)),
+            has_function_with_deprecated_runtime: store
+                .has_function_with_deprecated_runtime(&region),
         })
     }
 }

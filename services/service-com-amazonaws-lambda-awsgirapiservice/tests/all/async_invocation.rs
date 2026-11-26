@@ -205,8 +205,7 @@ fn hold_undelivered_event(engine: &Arc<engine::InMemoryEngine>, name: &str, payl
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let function = store
-        .functions
-        .get_mut(name)
+        .function_mut("us-east-1", name)
         .expect("the function must be held");
     function.async_invocations.push_back(AsyncInvocationRecord {
         version: "$LATEST".to_string(),
@@ -239,8 +238,7 @@ fn queued(engine: &Arc<engine::InMemoryEngine>, name: &str) -> Vec<AsyncInvocati
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(name)
+        .function("us-east-1", name)
         .map(|function| function.async_invocations.iter().cloned().collect())
         .unwrap_or_default()
 }

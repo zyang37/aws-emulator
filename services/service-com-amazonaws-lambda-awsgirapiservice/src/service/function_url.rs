@@ -450,7 +450,7 @@ impl<Eng: Send + Sync + 'static> FunctionUrlPlane<Eng> {
         let _slot = match crate::state::service_state(&*self.engine).map(|state| {
             crate::state::admit_invocation(
                 &state,
-                &prepared.invocation.function_name,
+                &prepared.invocation.function_key(),
                 &prepared.qualifier,
                 ::std::time::SystemTime::now(),
             )

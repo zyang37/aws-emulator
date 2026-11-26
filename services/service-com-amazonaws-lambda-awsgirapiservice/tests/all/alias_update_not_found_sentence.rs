@@ -195,8 +195,7 @@ async fn an_update_of_an_alias_the_function_does_not_hold_names_it_by_its_arn() 
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("ua-ghosted")
+        .function("us-east-1", "ua-ghosted")
         .expect("the function must be stored");
     assert_eq!(
         record.aliases.keys().cloned().collect::<Vec<_>>(),

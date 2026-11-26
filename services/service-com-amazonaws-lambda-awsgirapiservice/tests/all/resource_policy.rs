@@ -569,8 +569,7 @@ async fn statements_accumulate_per_resource_and_each_change_mints_a_revision() {
     let held = engine
         .state::<ComAmazonawsLambdaAwsgirapiserviceState>()
         .lock()
-        .functions
-        .get("fan-in")
+        .function("us-east-1", "fan-in")
         .map(|record| {
             record
                 .policies

@@ -351,10 +351,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The storage this account already uses, measured BEFORE this call adds a
         // snapshot to it (`AccountUsage$TotalCodeSize` counts every published version).
-        let used_code_size = store.account_usage().total_code_size;
-        let code_size_limit = store.account_limit().total_code_size;
+        let used_code_size = store.account_usage(&region).total_code_size;
+        let code_size_limit = store.account_limit(&region).total_code_size;
 
-        let Some(record) = store.functions.get_mut(&reference.name) else {
+        let Some(record) = store.function_mut(&region, &reference.name) else {
             return Err(PublishVersionErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     r#type: None,

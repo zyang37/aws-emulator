@@ -239,8 +239,7 @@ fn stored_urls(engine: &Arc<engine::InMemoryEngine>, name: &str) -> Vec<(String,
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(name)
+        .function("us-east-1", name)
         .map(|record| {
             record
                 .url_configs

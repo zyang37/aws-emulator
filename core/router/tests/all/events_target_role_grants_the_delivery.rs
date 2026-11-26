@@ -503,8 +503,7 @@ fn invocations(engine: &Arc<engine::InMemoryEngine>, function: &str) -> Vec<Asyn
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .map(|record| {
             record
                 .async_invocations

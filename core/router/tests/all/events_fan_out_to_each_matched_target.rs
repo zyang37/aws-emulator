@@ -322,8 +322,7 @@ fn queued_invocations(engine: &Arc<engine::InMemoryEngine>, function: &str) -> u
         .state::<service_com_amazonaws_lambda_awsgirapiservice::state::ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .map_or(0, |record| record.async_invocations.len())
 }
 

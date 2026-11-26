@@ -152,8 +152,7 @@ fn stored_alias(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .and_then(|record| record.aliases.get(alias))
         .map(|record| {
             (

@@ -166,7 +166,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // `DurableConfig` names, which is why this operation binds the four KMS failures at
         // 502. The key is asked about at the point of use, with no store guard held (see
         // [`crate::state::durable_data_key_fault`]).
-        let data_key = crate::state::callback_data_key(&state, &input.callback_id);
+        let data_key = crate::state::callback_data_key(&state, &region, &input.callback_id);
         if let Some(fault) =
             crate::state::durable_data_key_fault(ctx.callback(), &region, data_key.as_deref())
                 .await
@@ -176,6 +176,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         crate::state::signal_callback(
             &state,
+            &region,
             &input.callback_id,
             &crate::state::CallbackSignal::Failed(input.error.clone()),
             now,

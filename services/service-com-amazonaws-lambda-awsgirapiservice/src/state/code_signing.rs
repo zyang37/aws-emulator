@@ -226,11 +226,11 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     #[must_use]
     pub fn attached_code_signing_config(
         &self,
+        region: &str,
         function_name: &str,
     ) -> Option<&CodeSigningConfigRecord> {
         let arn = self
-            .functions
-            .get(function_name)?
+            .function(region, function_name)?
             .code_signing_config_arn
             .as_deref()?;
         self.code_signing_configs.get(arn)

@@ -452,9 +452,12 @@ impl<Eng: Send + Sync + 'static> AuditedService for FunctionManagementEvents<Eng
         };
         // Which functions the account still holds, read before the log is locked: the
         // record names only resources this account has (see `resolved_resources_only`).
+        // A function is a regional resource, so "still holds" is asked of the Region the
+        // call was served in.
+        let region = call.aws_region.clone();
         let call = resolved_resources_only(call, |name| {
             crate::state::service_state(&*self.engine)
-                .is_some_and(|state| state.lock().functions.contains_key(name))
+                .is_some_and(|state| state.lock().holds_function(&region, name))
         });
         // The record, and the event the account's CloudTrail fans out for it while a trail
         // of the Region is logging calls of its kind; publishing it is the wrapper's. The

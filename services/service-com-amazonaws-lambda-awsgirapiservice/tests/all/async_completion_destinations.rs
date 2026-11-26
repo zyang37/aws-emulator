@@ -493,8 +493,7 @@ async fn settled(engine: &Arc<engine::InMemoryEngine>, case: &str, function: &st
             let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
             let store = state.lock();
             store
-                .functions
-                .get(function)
+                .function("us-east-1", function)
                 .map(|held| {
                     held.async_invocations
                         .iter()
@@ -528,8 +527,7 @@ fn accepted_payloads(engine: &Arc<engine::InMemoryEngine>, function: &str) -> Ve
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .map(|held| {
             held.async_invocations
                 .iter()

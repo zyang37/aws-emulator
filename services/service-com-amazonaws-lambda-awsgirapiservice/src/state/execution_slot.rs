@@ -99,8 +99,9 @@ pub struct Throttled {
 pub struct ExecutionSlot {
     /// The store the counts live in.
     state: ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    /// The function the invocation runs on, which the pool belongs to.
-    function_name: String,
+    /// The function the invocation runs on, which the pool belongs to — in the Region it was
+    /// invoked in, since a function is a regional resource.
+    function: super::FunctionKey,
     /// The qualifier the invocation addressed, whose own in-flight count it joined.
     qualifier: String,
     /// Whether this slot really claimed capacity: a function that was deleted between
@@ -115,7 +116,7 @@ impl ::std::fmt::Debug for ExecutionSlot {
     fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         formatter
             .debug_struct("ExecutionSlot")
-            .field("function_name", &self.function_name)
+            .field("function", &self.function)
             .field("qualifier", &self.qualifier)
             .field("claimed", &self.claimed)
             .finish()
@@ -128,7 +129,7 @@ impl Drop for ExecutionSlot {
             return;
         }
         let mut store = self.state.lock();
-        let Some(record) = store.functions.get_mut(&self.function_name) else {
+        let Some(record) = store.functions.get_mut(&self.function) else {
             return;
         };
         // Never below nothing: the count a released slot gives back is the one it took, and
@@ -211,7 +212,7 @@ impl ProvisionedConcurrencyUse {
     }
 }
 
-/// Admit one invocation of `function_name` addressed at `qualifier` to the function, or
+/// Admit one invocation of `function` addressed at `qualifier` to the function, or
 /// refuse it with the modelled throttle when the function's reservation is already full.
 ///
 /// `qualifier` is the label the CALL addressed — an alias name, a published version number or
@@ -219,18 +220,18 @@ impl ProvisionedConcurrencyUse {
 /// version; the reservation is the function's as a whole and does not read it.
 pub fn admit_invocation(
     state: &ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function_name: &str,
+    function: &super::FunctionKey,
     qualifier: &str,
     now: SystemTime,
 ) -> Result<Admitted, Throttled> {
     let mut store = state.lock();
-    let Some(record) = store.functions.get_mut(function_name) else {
+    let Some(record) = store.functions.get_mut(function) else {
         // The function was deleted between resolving it and admitting this invocation:
         // there is no pool to charge, so nothing is claimed and nothing will be released.
         return Ok(Admitted {
             slot: ExecutionSlot {
                 state: ServiceState::clone(state),
-                function_name: function_name.to_string(),
+                function: function.clone(),
                 qualifier: qualifier.to_string(),
                 claimed: false,
             },
@@ -282,7 +283,7 @@ pub fn admit_invocation(
     Ok(Admitted {
         slot: ExecutionSlot {
             state: ServiceState::clone(state),
-            function_name: function_name.to_string(),
+            function: function.clone(),
             qualifier: qualifier.to_string(),
             claimed: true,
         },
@@ -299,7 +300,7 @@ pub fn admit_invocation(
     })
 }
 
-/// Whether `function_name` admits NO invocation at all, however idle it is.
+/// Whether `function` admits NO invocation at all, however idle it is.
 ///
 /// "The number of simultaneous executions to reserve for the function"
 /// (`PutFunctionConcurrency`), and "concurrency settings apply to the function as a whole,
@@ -314,9 +315,9 @@ pub fn admit_invocation(
 #[must_use]
 pub fn admits_no_invocation(
     state: &ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function_name: &str,
+    function: &super::FunctionKey,
 ) -> bool {
-    state.lock().functions.get(function_name).is_some_and(|record| {
+    state.lock().functions.get(function).is_some_and(|record| {
         record
             .reserved_concurrent_executions
             .is_some_and(|reserved| reserved <= 0)

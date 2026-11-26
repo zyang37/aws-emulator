@@ -1897,14 +1897,13 @@ fn polling_targets(
             mapping.state == EVENT_SOURCE_MAPPING_STATE_ENABLED
                 && !mapping.is_deleting()
                 && store
-                    .functions
-                    .get(&mapping.function_name)
+                    .mapped_function(mapping)
                     .is_some_and(|function| function.state == STATE_ACTIVE)
         })
         .filter_map(|mapping| {
             let queue_arn = queue_event_source(mapping.event_source_arn.as_deref())?;
             let region = ::service_common::arn::parse(queue_arn)?.region.to_string();
-            let function = store.functions.get(&mapping.function_name)?;
+            let function = store.mapped_function(mapping)?;
             Some(PollTarget {
                 uuid: mapping.uuid.clone(),
                 queue_arn: queue_arn.to_string(),

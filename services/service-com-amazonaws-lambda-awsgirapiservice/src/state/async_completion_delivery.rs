@@ -281,7 +281,7 @@ pub async fn deliver_completion(
     let failed = completion.failed();
     let (destination, dead_letter) = {
         let store = state.lock();
-        let Some(record) = store.functions.get(function) else {
+        let Some(record) = store.function(&completion.invocation.region, function) else {
             return;
         };
         let configured = record

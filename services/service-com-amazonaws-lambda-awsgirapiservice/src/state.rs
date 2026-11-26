@@ -3003,9 +3003,12 @@ pub use snap_start::*;
 /// Per-service state for com-amazonaws-lambda-awsgirapiservice. A handler reaches it through [`service_state`].
 #[derive(Debug, Default)]
 pub struct ComAmazonawsLambdaAwsgirapiserviceState {
-    /// Every function this emulator holds, keyed by function name so `ListFunctions`
-    /// pages through them in a stable order.
-    pub functions: BTreeMap<String, FunctionRecord>,
+    /// Every function this emulator holds, keyed by the REGION it was created in and its
+    /// function name ([`FunctionKey`]) — a function is a regional resource, so the same name
+    /// in two Regions is two functions — and ordered by that pair, so `ListFunctions` pages
+    /// through one Region's functions in name order. Reach one through [`Self::function`],
+    /// [`Self::function_mut`] or [`Self::functions_in`] rather than by keying the map here.
+    pub functions: BTreeMap<FunctionKey, FunctionRecord>,
     /// Every code-signing configuration, keyed by its ARN — the identifier every
     /// operation on one takes (`GetCodeSigningConfig`, `DeleteCodeSigningConfig`,
     /// `PutFunctionCodeSigningConfig` all bind `CodeSigningConfigArn`).
@@ -3403,7 +3406,8 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
             .collect()
     }
 
-    /// Every entry `ListFunctions` can report, in pagination order.
+    /// Every entry `ListFunctions` can report through `region`'s endpoint, in pagination
+    /// order: a function is a regional resource, so only that Region's are listed.
     ///
     /// With `include_all_versions` each function's published versions are listed
     /// beside its `$LATEST` entry, which is what `FunctionVersion=ALL` asks for ("Set
@@ -3416,9 +3420,9 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     /// directly after its function's own key when another function's name extends that
     /// name (`fn-1`, `fn-1:1`, `fn-10`), because `:` sorts after a digit.
     #[must_use]
-    pub fn listed_functions(&self, include_all_versions: bool) -> Vec<ListedFunction> {
+    pub fn listed_functions(&self, region: &str, include_all_versions: bool) -> Vec<ListedFunction> {
         let mut entries = Vec::new();
-        for function in self.functions.values() {
+        for function in self.functions_in(region) {
             entries.push(ListedFunction {
                 key: function.config.name.clone(),
                 configuration: listed_configuration(
@@ -3441,7 +3445,9 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
         entries
     }
 
-    /// `AccountUsage`: "The number of functions and amount of storage in use", computed
+    /// `AccountUsage` in `region` — Lambda's account settings and quotas are per Region, so
+    /// only that Region's functions and layers count —: "The number of functions and amount
+    /// of storage in use", computed
     /// from the functions this store holds.
     ///
     /// `FunctionCount` is "The number of Lambda functions", so it counts functions rather
@@ -3451,10 +3457,9 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     /// storage quota, so the sum covers `$LATEST` and each published version. Every
     /// published layer version's archive is the other term that sentence names.
     #[must_use]
-    pub fn account_usage(&self) -> AccountUsage {
+    pub fn account_usage(&self, region: &str) -> AccountUsage {
         let package_code_size = self
-            .functions
-            .values()
+            .functions_in(region)
             .flat_map(|function| {
                 std::iter::once(function.config.code_size).chain(
                     function
@@ -3465,33 +3470,33 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
             })
             .fold(0i64, i64::saturating_add);
         let archive_code_size = self
-            .layers
-            .values()
+            .layers_in(region)
             .flat_map(|layer| layer.versions.values().map(|version| version.code_size))
             .fold(0i64, i64::saturating_add);
         let total_code_size = package_code_size.saturating_add(archive_code_size);
         AccountUsage {
             total_code_size,
-            function_count: i64::try_from(self.functions.len()).unwrap_or(i64::MAX),
+            function_count: i64::try_from(self.functions_in(region).count())
+                .unwrap_or(i64::MAX),
         }
     }
 
-    /// The concurrency the stored functions reserve, leaving out the one function
+    /// The concurrency the functions of `region` reserve (an account's concurrency is a
+    /// per-Region quota), leaving out the one function
     /// `exclude` names when it names one.
     ///
     /// `PutFunctionConcurrency` REPLACES the reservation of the function it addresses, so
     /// a caller checking what a new reservation would leave the account asks for the sum
     /// without that function's current one.
     #[must_use]
-    pub fn reserved_concurrency_except(&self, exclude: Option<&str>) -> i32 {
-        self.functions
-            .iter()
-            .filter(|(name, _)| exclude.is_none_or(|excluded| name.as_str() != excluded))
-            .filter_map(|(_, function)| function.reserved_concurrent_executions)
+    pub fn reserved_concurrency_except(&self, region: &str, exclude: Option<&str>) -> i32 {
+        self.functions_in(region)
+            .filter(|function| exclude.is_none_or(|excluded| function.config.name != excluded))
+            .filter_map(|function| function.reserved_concurrent_executions)
             .fold(0i32, i32::saturating_add)
     }
 
-    /// The provisioned concurrency the stored functions have allocated out of the
+    /// The provisioned concurrency the functions of `region` have allocated out of the
     /// account's UNRESERVED capacity, leaving out what `exclude` names when it names
     /// something: a function name beside one of its qualifiers leaves out that one
     /// configuration, and a function name beside `None` leaves out every configuration of
@@ -3508,13 +3513,14 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     #[must_use]
     pub fn unreserved_provisioned_concurrency_except(
         &self,
+        region: &str,
         exclude: Option<(&str, Option<&str>)>,
     ) -> i32 {
-        self.functions
-            .iter()
-            .filter(|(_, function)| function.reserved_concurrent_executions.is_none())
-            .filter_map(|(name, function)| {
-                let excluded = exclude.filter(|(excluded_name, _)| *excluded_name == name.as_str());
+        self.functions_in(region)
+            .filter(|function| function.reserved_concurrent_executions.is_none())
+            .filter_map(|function| {
+                let excluded = exclude
+                    .filter(|(excluded_name, _)| *excluded_name == function.config.name.as_str());
                 match excluded {
                     // Every configuration of this function is left out.
                     Some((_, None)) => None,
@@ -3527,7 +3533,7 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
             .fold(0i32, i32::saturating_add)
     }
 
-    /// The concurrency this account has ALLOCATED to individual functions: what every
+    /// The concurrency this account has ALLOCATED in `region` to individual functions: what every
     /// function reserves, plus the provisioned concurrency allocated on the functions that
     /// reserve none.
     ///
@@ -3536,12 +3542,12 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     /// more capacity weighs its documented floor against the same sum with its own
     /// allocation left out.
     #[must_use]
-    pub fn allocated_concurrency(&self) -> i32 {
-        self.reserved_concurrency_except(None)
-            .saturating_add(self.unreserved_provisioned_concurrency_except(None))
+    pub fn allocated_concurrency(&self, region: &str) -> i32 {
+        self.reserved_concurrency_except(region, None)
+            .saturating_add(self.unreserved_provisioned_concurrency_except(region, None))
     }
 
-    /// Whether any function this account holds is configured with a runtime Lambda no
+    /// Whether any function this account holds in `region` is configured with a runtime Lambda no
     /// longer supports.
     ///
     /// A function runs the runtime its configuration names, and a published version keeps
@@ -3550,8 +3556,8 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     /// one this account still has a function on. A function whose package type is an
     /// image names no runtime at all, so it holds none to be deprecated.
     #[must_use]
-    pub fn has_function_with_deprecated_runtime(&self) -> bool {
-        self.functions.values().any(|function| {
+    pub fn has_function_with_deprecated_runtime(&self, region: &str) -> bool {
+        self.functions_in(region).any(|function| {
             std::iter::once(&function.config)
                 .chain(function.versions.values().map(|version| &version.config))
                 .filter_map(|config| config.runtime.as_deref())
@@ -3559,8 +3565,8 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
         })
     }
 
-    /// `AccountLimit`: the account's quotas, with the one limit that is not a constant
-    /// computed from the store.
+    /// `AccountLimit` in `region`: the account's quotas, with the one limit that is not a
+    /// constant computed from that Region's functions.
     ///
     /// `UnreservedConcurrentExecutions` is modelled as "The maximum number of
     /// simultaneous function executions, minus the capacity that's reserved for
@@ -3572,8 +3578,8 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
     /// [`Self::allocated_concurrency`]). The member is `@range(min: 0)`, so the
     /// subtraction is floored at zero.
     #[must_use]
-    pub fn account_limit(&self) -> AccountLimit {
-        let allocated = self.allocated_concurrency();
+    pub fn account_limit(&self, region: &str) -> AccountLimit {
+        let allocated = self.allocated_concurrency(region);
         AccountLimit {
             total_code_size: TOTAL_CODE_SIZE_LIMIT,
             code_size_unzipped: CODE_SIZE_UNZIPPED_LIMIT,
@@ -4695,7 +4701,7 @@ pub fn resolve_function<'a>(
     // unpublished version wherever it reports one ([`qualified_arn`]). A request naming a
     // version of a function this store does not hold is therefore refused with the same
     // resource a request naming a version the function does not hold is.
-    let Some(record) = store.functions.get_mut(&reference.name) else {
+    let Some(record) = store.function_mut(region, &reference.name) else {
         return Err(ResolveFailure::NotFound(format!(
             "Function not found: {}",
             qualified_arn(&function_arn(region, &reference.name), &version)
@@ -4848,6 +4854,11 @@ pub fn resolve_layer_version_ref<'a>(
 /// own header.
 pub mod layer_store;
 pub use layer_store::*;
+
+/// The REGION a function and an event source mapping belong to: how this store is keyed by
+/// it, and which functions and mappings a request can reach; see the module's own header.
+pub mod function_store;
+pub use function_store::*;
 
 #[cfg(test)]
 mod tests;

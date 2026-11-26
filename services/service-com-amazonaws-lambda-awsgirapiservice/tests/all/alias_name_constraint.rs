@@ -317,8 +317,7 @@ async fn create_alias_refuses_a_name_outside_the_modelled_constraints() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("named")
+        .function("us-east-1", "named")
         .expect("the function must be stored");
     assert!(
         record.aliases.is_empty(),

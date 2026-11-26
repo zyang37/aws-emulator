@@ -937,7 +937,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // one request the service throttled, which is what a client reads to learn that its
         // calls are arriving faster than the function's concurrency allows
         // (`crate::state::metrics`).
-        let admitted = match crate::state::admit_invocation(&state, &function_name, &version, now)
+        // The function is a regional resource: the one this invocation resolved is the one of
+        // the request's Region, and every later step addresses it by that key.
+        let function_key = crate::state::function_key(&region, &function_name);
+        let admitted = match crate::state::admit_invocation(&state, &function_key, &version, now)
         {
             Ok(admitted) => admitted,
             Err(refused) => {
@@ -1091,9 +1094,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // answered and before the run begins: an invocation Lambda refuses runs nothing, so
         // it registers no execution for something that will never run — and the execution
         // this one does register is settled below on what its run comes to.
+        let function_key = crate::state::function_key(&region, &function_name);
         let started_durable = {
             let mut store = state.lock();
-            match store.functions.get_mut(&function_name) {
+            match store.functions.get_mut(&function_key) {
                 // A function deleted while this invocation was being admitted holds nothing
                 // to register an execution on.
                 None => StartedDurableExecution::default(),
@@ -1116,7 +1120,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // the `FunctionError` signal that failure carries.
             let (payload, function_error) = deduplicated_answer(
                 &state,
-                &function_name,
+                &function_key,
                 input.durable_execution_name.as_deref(),
                 input.tenant_id.as_deref(),
             );
@@ -1151,7 +1155,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // (`crate::state::durable_steps`), which is how the durable-execution SDK this
         // runtime ships records what the handler did.
         let journal = started_durable.execution_name.as_ref().map(|name| {
-            crate::state::DurableStepJournal::new(&state, &function_name, name)
+            crate::state::DurableStepJournal::new(&state, &function_key, name)
         });
         let invoked = crate::state::run_invocation(invocation, journal).await;
         // The run was the durable execution's own, so the execution ends in the status this
@@ -1160,7 +1164,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(name) = &started_durable.execution_name {
             crate::state::durable_run::settle(
                 &state,
-                &function_name,
+                &function_key,
                 name,
                 &crate::state::durable_run::run_outcome(&invoked),
             );
@@ -1203,7 +1207,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 /// another.
 fn deduplicated_answer(
     state: &::engine::ServiceState<crate::state::ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &crate::state::FunctionKey,
     name: Option<&str>,
     tenant_id: Option<&str>,
 ) -> (Vec<u8>, Option<String>) {

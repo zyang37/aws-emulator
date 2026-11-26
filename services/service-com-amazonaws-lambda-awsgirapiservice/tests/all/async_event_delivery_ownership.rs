@@ -236,8 +236,7 @@ async fn an_event_no_attempt_is_pending_for_is_settled_by_the_clock() {
         {
             let mut store = state.lock();
             let function = store
-                .functions
-                .get_mut("clock-settles-it")
+                .function_mut("us-east-1", "clock-settles-it")
                 .unwrap_or_else(|| panic!("case {case:?}: the function must be held"));
             function.async_invocations.push_back(AsyncInvocationRecord {
                 version: "$LATEST".to_string(),
@@ -397,7 +396,14 @@ async fn the_window_a_queued_event_keeps_its_place_in_is_what_the_configuration_
         );
 
         let request_id = newest_request_id(&engine, case.case, case.function);
-        let window = event_retention_of(&state, case.function, &request_id);
+        let window = event_retention_of(
+            &state,
+            &service_com_amazonaws_lambda_awsgirapiservice::state::function_key(
+                "us-east-1",
+                case.function,
+            ),
+            &request_id,
+        );
         assert_eq!(
             window, case.expected,
             "case {:?}: expected the event retained for {:?}, got {window:?}",

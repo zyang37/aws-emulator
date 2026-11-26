@@ -301,8 +301,11 @@ pub fn resolve_resource_tags<'a>(
     })?;
 
     match named {
-        TaggableResourceRef::Function(name) => {
-            let (record, _version) = resolve_function(store, &name, None, region, now).map_err(
+        TaggableResourceRef::Function(_) => {
+            // Resolved from the whole ARN rather than the bare name it carries: a function is
+            // a regional resource, so an ARN naming another Region's function is refused for
+            // that ([`foreign_region_function_message`]) rather than looked up here by name.
+            let (record, _version) = resolve_function(store, resource, None, region, now).map_err(
                 |failure| match failure {
                     ResolveFailure::Malformed(message) => TagResolveFailure::Invalid(message),
                     ResolveFailure::NotFound(message) => TagResolveFailure::NotFound(message),
@@ -325,9 +328,10 @@ pub fn resolve_resource_tags<'a>(
             // A mapping whose removal the clock already made due is gone, so it holds no
             // tag set either: what the clock owes is applied in ONE place.
             store.materialize_all(now);
+            // A mapping is a regional resource: one created in another Region is not held
+            // here.
             let record = store
-                .event_source_mappings
-                .get_mut(&uuid)
+                .event_source_mapping_in_mut(region, &uuid)
                 .ok_or_else(no_such_taggable_resource)?;
             Ok(&mut record.tags)
         }

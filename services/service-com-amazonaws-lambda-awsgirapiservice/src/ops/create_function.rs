@@ -758,7 +758,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // guard taken again after the interfaces are placed.
         let store = state.lock();
 
-        if store.functions.contains_key(&reference.name) {
+        // A function is a regional resource: the same name in another Region is another
+        // function, so only a name THIS Region already holds conflicts.
+        if store.holds_function(&region, &reference.name) {
             return Err(CreateFunctionErrorModeled::ResourceConflictException(
                 ResourceConflictException {
                     r#type: None,
@@ -962,7 +964,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let mut record = crate::state::FunctionRecord {
             arn: crate::state::function_arn(&region, &reference.name),
-            region,
+            region: region.clone(),
             config,
             code,
             // Nothing is being deployed to a function that is still being created, so the
@@ -1062,12 +1064,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         let stored_name = reference.name.clone();
+        let stored_key = crate::state::function_key(&region, &stored_name);
         // The conflict and the ceiling were decided before the guard was released for the
         // interface placement, so both are asserted again HERE, where the record is stored:
         // a name another call took in the gap is the conflict this operation answers rather
         // than a function silently replaced, and the interfaces this call stood up are given
         // back, exactly as they are on the publish failure above.
-        let taken = store.functions.contains_key(&stored_name);
+        let taken = store.functions.contains_key(&stored_key);
         let full = store.functions.len() >= crate::state::MAX_FUNCTIONS;
         if taken || full {
             let placed = ::std::mem::take(&mut record.vpc_network_interface_ids);
@@ -1094,11 +1097,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
-        store.functions.insert(stored_name.clone(), record);
+        store.functions.insert(stored_key.clone(), record);
 
         // Answered by reading the record back out of the store, so GetFunction reports
         // exactly what this call persisted.
-        let Some(stored) = store.functions.get(&stored_name) else {
+        let Some(stored) = store.functions.get(&stored_key) else {
             return Err(CreateFunctionErrorModeled::ServiceException(ServiceException {
                 r#type: None,
                 message: Some("The created function could not be read back".to_string()),

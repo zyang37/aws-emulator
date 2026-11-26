@@ -242,8 +242,7 @@ fn given_running(engine: &Arc<engine::InMemoryEngine>, case: &str, name: &str, r
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let function = store
-        .functions
-        .get_mut(name)
+        .function_mut("us-east-1", name)
         .unwrap_or_else(|| panic!("case {case:?}: the store must hold the function {name:?}"));
     function.concurrent_executions = running;
 }

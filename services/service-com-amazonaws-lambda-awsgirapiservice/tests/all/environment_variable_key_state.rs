@@ -584,8 +584,7 @@ fn point_at_key(engine: &Arc<engine::InMemoryEngine>, name: &str, key_arn: &str)
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let function = store
-        .functions
-        .get_mut(name)
+        .function_mut("us-east-1", name)
         .unwrap_or_else(|| panic!("case {name:?}: the function this row created is stored"));
     function.config.kms_key_arn = Some(key_arn.to_string());
 }

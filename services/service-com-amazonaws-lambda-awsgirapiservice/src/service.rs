@@ -779,9 +779,12 @@ impl<Eng: Send + Sync + 'static> ErasedOperation for Downloads<Eng> {
             };
             let store = state.lock();
             let held = match &target {
-                crate::state::DownloadTarget::FunctionPackage { name, revision_id } => store
-                    .functions
-                    .get(name)
+                crate::state::DownloadTarget::FunctionPackage {
+                    region,
+                    name,
+                    revision_id,
+                } => store
+                    .function(region, name)
                     .and_then(|function| function.package_at_revision(revision_id))
                     .and_then(crate::state::held_package_bytes),
                 crate::state::DownloadTarget::LayerArchive {

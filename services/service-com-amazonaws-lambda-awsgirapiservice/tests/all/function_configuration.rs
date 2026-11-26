@@ -606,7 +606,7 @@ async fn get_function_configuration_reports_the_stored_configuration_of_the_reso
         .lock()
         .functions
         .keys()
-        .cloned()
+        .map(|key| key.name.clone())
         .collect();
     let mut expected_names: Vec<String> =
         fixtures.iter().map(|fixture| fixture.name.to_string()).collect();

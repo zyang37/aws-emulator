@@ -343,8 +343,7 @@ pub(crate) fn held(engine: &Arc<engine::InMemoryEngine>, name: &str) -> Vec<Asyn
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(name)
+        .function("us-east-1", name)
         .map(|function| function.async_invocations.iter().cloned().collect())
         .unwrap_or_default()
 }

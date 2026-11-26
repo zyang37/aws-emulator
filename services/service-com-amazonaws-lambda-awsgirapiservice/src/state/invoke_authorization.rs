@@ -221,16 +221,21 @@ pub fn addressed_resource(region: &str, function_name: &str, qualifier: Option<&
 /// The resource-based policy document the addressed qualifier of `function_name` holds, or
 /// `None` when this endpoint holds no such function or that qualifier carries no policy.
 ///
+/// The function is the one of the Region the reference itself names when it is a full ARN,
+/// and of `region` otherwise: a function is a regional resource.
+///
 /// Keyed by the qualifier label the permission was granted on, which is the key
 /// `AddPermission` and `PutResourcePolicy` store under, so an invocation reads the very
 /// statement those calls wrote. A pure READ: the record is not materialised and nothing is
 /// written, so asking this changes nothing a later caller sees.
 fn addressed_resource_policy<Eng: Send + Sync + 'static>(
     engine: &Eng,
+    region: &str,
     function_name: &str,
     qualifier: Option<&str>,
 ) -> Option<String> {
     let reference = crate::state::parse_function_reference(function_name)?;
+    let region = reference.region.as_deref().unwrap_or(region);
     let label = reference
         .qualifier
         .as_deref()
@@ -239,8 +244,7 @@ fn addressed_resource_policy<Eng: Send + Sync + 'static>(
     let state = crate::state::service_state(engine)?;
     let store = state.lock();
     store
-        .functions
-        .get(&reference.name)?
+        .function(region, &reference.name)?
         .policies
         .get(label)
         .map(crate::state::PolicyRecord::to_json)
@@ -261,7 +265,7 @@ pub fn function_resource_policy<Eng: Send + Sync + 'static>(
     engine: &Eng,
     function_arn: &str,
 ) -> Option<String> {
-    addressed_resource_policy(engine, function_arn, None)
+    addressed_resource_policy(engine, crate::state::DEFAULT_REGION, function_arn, None)
 }
 
 /// The refusal AWS words an authorization failure with: who was refused, which action, on
@@ -294,7 +298,7 @@ pub fn authorize_invocation<Eng: Send + Sync + 'static>(
     qualifier: Option<&str>,
 ) -> Result<(), AccessDeniedException> {
     let resource = addressed_resource(region, function_name, qualifier);
-    let function_policy = addressed_resource_policy(engine, function_name, qualifier);
+    let function_policy = addressed_resource_policy(engine, region, function_name, qualifier);
     permits(
         engine,
         ctx,
@@ -349,7 +353,11 @@ pub fn admits_function_url_request<Eng: Send + Sync + 'static>(
     auth_type: &str,
     anonymous: bool,
 ) -> Result<(), String> {
-    let function_policy = addressed_resource_policy(engine, function_name, Some(qualifier));
+    // The function the URL is attached to is the one of the Region its ARN carries.
+    let region = crate::state::FunctionKey::of_arn(resource)
+        .map_or_else(|| crate::state::DEFAULT_REGION.to_string(), |key| key.region);
+    let function_policy =
+        addressed_resource_policy(engine, &region, function_name, Some(qualifier));
     let context = [
         (
             FUNCTION_URL_AUTH_TYPE_KEY.to_string(),

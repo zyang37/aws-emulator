@@ -564,8 +564,8 @@ pub fn append_checkpoint(
 pub struct DurableStepJournal {
     /// This service's store, where the execution's history lives.
     state: ::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    /// The function the execution belongs to.
-    function: String,
+    /// The function the execution belongs to, in the Region it was invoked in.
+    function: FunctionKey,
     /// The execution's own name.
     execution: String,
 }
@@ -587,12 +587,12 @@ impl DurableStepJournal {
     #[must_use]
     pub fn new(
         state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-        function: &str,
+        function: &FunctionKey,
         execution: &str,
     ) -> Self {
         Self {
             state: ::engine::ServiceState::clone(state),
-            function: function.to_string(),
+            function: function.clone(),
             execution: execution.to_string(),
         }
     }

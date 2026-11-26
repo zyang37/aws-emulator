@@ -588,7 +588,7 @@ async fn a_callback_that_closed_is_reported_to_the_next_checkpoint() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let minted: Value = serde_json::from_str(&durable_callbacks::answered_for_run(
         &state,
-        function,
+        &service_com_amazonaws_lambda_awsgirapiservice::state::function_key("us-east-1", function),
         execution,
         &json!({
             "action": "START",

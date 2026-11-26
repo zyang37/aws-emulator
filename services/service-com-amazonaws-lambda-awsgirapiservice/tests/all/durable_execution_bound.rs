@@ -169,8 +169,7 @@ fn start_execution(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let record = store
-        .functions
-        .get_mut(FUNCTION)
+        .function_mut("us-east-1", FUNCTION)
         .unwrap_or_else(|| panic!("case {name}: the store must hold the function {FUNCTION}"));
     record.start_durable_execution(name, VERSION_LATEST, &[], started)
 }
@@ -180,8 +179,7 @@ fn stored_count(engine: &Arc<engine::InMemoryEngine>) -> usize {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(FUNCTION)
+        .function("us-east-1", FUNCTION)
         .map_or(0, |record| record.durable_executions.len())
 }
 

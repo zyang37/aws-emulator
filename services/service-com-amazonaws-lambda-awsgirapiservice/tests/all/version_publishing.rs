@@ -796,8 +796,7 @@ async fn publishing_past_the_version_ceiling_is_refused() {
         let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
         let mut store = state.lock();
         let record = store
-            .functions
-            .get_mut("crowded")
+            .function_mut("us-east-1", "crowded")
             .expect("the created function must be stored");
         let created = record.config.last_modified.clone();
         // Each snapshot is written exactly as `publish_next_version` writes one: carrying a

@@ -975,7 +975,7 @@ async fn an_update_of_a_resource_that_does_not_exist_is_refused() {
         .lock()
         .functions
         .keys()
-        .cloned()
+        .map(|key| key.name.clone())
         .collect();
     assert_eq!(
         held,
