@@ -162,16 +162,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::scaffolded::Scaffolded;
         use crate::state::{
             decode_page_token, invalid_id_parameter_value, invalid_pagination_token_for,
-            invalid_volume_id_not_found, require_service_state, volume_id_is_readable,
+            invalid_volume_id_not_found, request_region, require_service_state,
+            volume_id_is_readable,
             max_results_below_published_minimum, CompiledFilter,
             MatchBudget, MAX_FILTERS, MAX_FILTER_MATCH_STEPS, MAX_FILTER_VALUES,
             MAX_FILTER_VALUE_BYTES, MAX_PAGE_SIZE, MAX_RESOURCE_IDS, VOLUME_ID_PREFIX,
             VOLUME_IDS_PARAMETER,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose volumes it can see or name.
+        let region = request_region(ctx.parts());
 
         let requested_ids = input.volume_ids.clone().unwrap_or_default();
         if requested_ids.len() > MAX_RESOURCE_IDS {
@@ -290,7 +291,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // here is a well-formed id nothing was created for.
         if let Some(unknown) = requested_ids
             .iter()
-            .find(|volume_id| store.volume_is_withdrawn(volume_id.as_str(), now))
+            .find(|volume_id| {
+                // A volume of ANOTHER Region is not one this request can name at all, so it
+                // is the not-found half too.
+                store.volume_is_withdrawn(volume_id.as_str(), now)
+                    || store
+                        .volumes
+                        .get(volume_id.as_str())
+                        .is_some_and(|record| record.region() != region)
+            })
         {
             return Err(invalid_volume_id_not_found(unknown));
         }
@@ -326,6 +335,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // A volume the clock has withdrawn is gone, so no describe reports it — the same
             // reading the id narrowing above makes.
             if record.is_withdrawn_at(now) {
+                continue;
+            }
+            // The Region scope, asked before any filter: a volume of another Region is
+            // invisible to this request, so it is not a candidate at all.
+            if record.region() != region {
                 continue;
             }
             // The id narrowing is read off the stored record, so a volume the request did

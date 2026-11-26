@@ -203,14 +203,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::scaffolded::Scaffolded;
         use crate::state::{
             decode_page_token, encode_page_token, invalid_pagination_token_for,
-            matches_every_filter, require_known_volume, require_service_state, CompiledFilter,
+            invalid_volume_id_not_found, matches_every_filter, request_region,
+            require_known_volume, require_service_state, CompiledFilter,
             MatchBudget, MAX_FILTERS, MAX_FILTER_MATCH_STEPS, MAX_FILTER_VALUES,
             MAX_FILTER_VALUE_BYTES, MAX_PAGE_SIZE, MAX_RESOURCE_IDS,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose volumes it can see or name.
+        let region = request_region(ctx.parts());
 
         // Borrowed, not cloned: the list is only counted, resolved and turned into the set
         // the scan narrows with, so up to `MAX_RESOURCE_IDS` strings need no copy.
@@ -304,6 +305,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // one, the same order `DescribeVolumes` answers them in.
         for volume_id in requested_ids {
             require_known_volume(&store, volume_id)?;
+            // A volume of ANOTHER Region is not one this request can name at all.
+            if store
+                .volumes
+                .get(volume_id.as_str())
+                .is_some_and(|record| record.region() != region)
+            {
+                return Err(invalid_volume_id_not_found(volume_id));
+            }
         }
 
         // DryRun sits AFTER every parameter has been validated and every named volume
@@ -352,6 +361,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // A volume the clock has withdrawn is gone, so no report of a volume's status
             // names it either — the same reading `DescribeVolumes` makes.
             if record.is_withdrawn_at(now) {
+                continue;
+            }
+            // The Region scope: a volume of another Region is invisible to this request.
+            if record.region() != region {
                 continue;
             }
             // The id narrowing is read off the stored record, so a volume the request did

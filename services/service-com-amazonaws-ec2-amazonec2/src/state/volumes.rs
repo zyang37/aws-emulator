@@ -443,6 +443,17 @@ impl VolumeRecord {
         self.withdrawn_at.is_some_and(|due_at| now >= due_at)
     }
 
+    /// The Region this volume lives in, read off its Availability Zone — the same
+    /// derivation [`super::instance_region`] makes for an instance. EC2 is reached
+    /// through a regional endpoint, so a volume of another Region is not one a request
+    /// can see or name.
+    pub fn region(&self) -> &str {
+        self.view
+            .availability_zone
+            .as_deref()
+            .map_or("", region_of_zone_name)
+    }
+
     /// This volume as of `now`: the stored view with the `State` the clock has
     /// reached and the attachments it still holds. A read observes the transitions the
     /// clock already owed without writing anything.
