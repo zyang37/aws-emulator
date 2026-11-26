@@ -300,7 +300,7 @@ pub fn callback_answer(callback: &CallbackRecord) -> ::serde_json::Value {
 #[must_use]
 pub fn answered_for_run(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     execution: &str,
     document: &str,
 ) -> String {
@@ -327,7 +327,7 @@ pub fn answered_for_run(
 /// MINT the callback the handler is about to wait on, and answer the id a client signals it by.
 fn started_for_run(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     execution: &str,
     asked: &::serde_json::Value,
 ) -> Result<::serde_json::Value, String> {
@@ -382,7 +382,7 @@ fn started_for_run(
             "one durable execution may mint {MAX_EXECUTION_CALLBACKS} callbacks"
         ));
     }
-    let callback_id = mint_callback_id(function, execution, &held.execution_id, &operation);
+    let callback_id = mint_callback_id(&function.name, execution, &held.execution_id, &operation);
     let due = |configured: Option<i32>| {
         configured
             .and_then(|seconds| u64::try_from(seconds).ok())
@@ -432,7 +432,7 @@ fn started_for_run(
 /// rather than waiting for something that can no longer arrive.
 fn polled_for_run(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     execution: &str,
     asked: &::serde_json::Value,
 ) -> Result<::serde_json::Value, String> {
@@ -515,13 +515,13 @@ pub fn callback_not_found_message(callback_id: &str) -> String {
 #[must_use]
 pub fn callback_data_key(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
+    region: &str,
     callback_id: &str,
 ) -> Option<String> {
     let address = callback_address(callback_id)?;
     let store = state.lock();
     store
-        .functions
-        .get(&address.function)
+        .function(region, &address.function)
         .and_then(|function| function.durable_executions.get(&address.execution))
         .filter(|execution| execution.execution_id == address.execution_id)
         .and_then(|execution| execution.kms_key_arn.clone())
@@ -624,6 +624,7 @@ pub enum CallbackRefusal {
 /// transition: a callback that is not open takes none.
 pub fn signal_callback(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
+    region: &str,
     callback_id: &str,
     signal: &CallbackSignal,
     now: SystemTime,
@@ -632,8 +633,7 @@ pub fn signal_callback(
     let now = execution_instant(now);
     let mut store = state.lock();
     let execution = store
-        .functions
-        .get_mut(&address.function)
+        .function_mut(region, &address.function)
         .and_then(|function| function.durable_executions.get_mut(&address.execution))
         .filter(|execution| execution.execution_id == address.execution_id)
         .ok_or(CallbackRefusal::NotFound)?;

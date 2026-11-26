@@ -196,7 +196,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 })
             }
         })?;
-        let name = record.config.name.clone();
+        let key = record.key();
         let qualified = input.qualifier.is_some()
             || crate::state::parse_function_reference(&input.function_name)
                 .is_some_and(|reference| reference.qualifier.is_some());
@@ -258,7 +258,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // deleted once they are gone (see [`crate::state::vpc_interfaces`]).
             store
                 .functions
-                .remove(&name)
+                .remove(&key)
                 .map(|removed| removed.vpc_network_interface_ids)
                 .unwrap_or_default()
         };

@@ -253,8 +253,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // bounds, and `CodeStorageExceededException` ("Your Amazon Web Services account
         // has exceeded its maximum total code size") is the modelled refusal once this
         // archive would take the account past it.
-        let used_code_size = store.account_usage().total_code_size;
-        let code_size_limit = store.account_limit().total_code_size;
+        let used_code_size = store.account_usage(&region).total_code_size;
+        let code_size_limit = store.account_limit(&region).total_code_size;
         if used_code_size.saturating_add(code_size) > code_size_limit {
             return Err(code_storage_exceeded(format!(
                 "Code storage limit exceeded: publishing this layer version would take the \

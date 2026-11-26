@@ -536,8 +536,7 @@ async fn a_function_url_is_created_from_the_request_and_read_back() {
         let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
         let store = state.lock();
         let record = store
-            .functions
-            .get(case.function)
+            .function("us-east-1", case.function)
             .unwrap_or_else(|| panic!("case {label:?}: the function must be stored"));
         let stored: Vec<(String, String)> = record
             .url_configs

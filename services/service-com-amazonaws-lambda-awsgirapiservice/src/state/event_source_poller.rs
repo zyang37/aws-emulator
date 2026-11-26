@@ -919,8 +919,7 @@ fn next_pass(
         // no batch is read for an invocation that could not be made.
         Some(mapping)
             if !store
-                .functions
-                .get(&mapping.function_name)
+                .mapped_function(mapping)
                 .is_some_and(|function| function.state == super::STATE_ACTIVE) =>
         {
             Some(Pass::Paused)
@@ -968,7 +967,7 @@ fn run_of(
     // The role the invocation is attributed to, read from the VERSION this mapping
     // invokes: "The ARN of the Lambda function" the mapping carries may be qualified, and
     // an alias names the version it invokes.
-    let invoke_identity_arn = store.functions.get(&mapping.function_name).and_then(|function| {
+    let invoke_identity_arn = store.mapped_function(mapping).and_then(|function| {
         let version = mapping
             .function_qualifier
             .as_deref()
@@ -997,8 +996,7 @@ fn run_of(
             tumbling_window,
             mapping.parallelization_factor,
             store
-                .functions
-                .get(&mapping.function_name)
+                .mapped_function(mapping)
                 .and_then(|function| function.reserved_concurrent_executions),
         ),
         meters_event_counts: super::metrics::publishes_event_counts(

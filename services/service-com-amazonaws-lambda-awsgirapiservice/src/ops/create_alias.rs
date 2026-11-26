@@ -248,7 +248,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(not_found(message));
         }
 
-        let Some(record) = store.functions.get_mut(&reference.name) else {
+        let Some(record) = store.function_mut(&region, &reference.name) else {
             return Err(not_found(format!(
                 "Function not found: {}",
                 crate::state::function_arn(&region, &reference.name)

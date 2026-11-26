@@ -289,8 +289,7 @@ fn accepted_outcomes(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(name)
+        .function("us-east-1", name)
         .map(|function| {
             function
                 .async_invocations
@@ -747,8 +746,7 @@ async fn a_chain_idle_past_the_longest_invocation_is_counted_as_a_new_one() {
         let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
         let mut store = state.lock();
         let held = store
-            .functions
-            .get_mut(function)
+            .function_mut("us-east-1", function)
             .unwrap_or_else(|| panic!("case {case:?}: the store must hold {function:?}"));
         let aged = SystemTime::now() - Duration::from_secs(901);
         for chain in &mut held.request_chains {

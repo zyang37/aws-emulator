@@ -1809,7 +1809,7 @@ async fn delete_function_removes_the_record_from_state() {
         .lock()
         .functions
         .iter()
-        .map(|(name, record)| (name.clone(), record.versions.len()))
+        .map(|(key, record)| (key.name.clone(), record.versions.len()))
         .collect();
     assert_eq!(
         names,

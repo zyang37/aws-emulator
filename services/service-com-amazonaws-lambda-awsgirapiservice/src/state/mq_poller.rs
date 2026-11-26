@@ -760,7 +760,7 @@ fn polling_target(
     if mapping.state != EVENT_SOURCE_MAPPING_STATE_ENABLED || mapping.is_deleting() {
         return None;
     }
-    let function = store.functions.get(&mapping.function_name)?;
+    let function = store.mapped_function(mapping)?;
     if function.state != STATE_ACTIVE {
         return None;
     }

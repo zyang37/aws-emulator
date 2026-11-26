@@ -434,8 +434,7 @@ impl Emulator {
         let state = self.engine.state::<service_com_amazonaws_lambda_awsgirapiservice::state::ComAmazonawsLambdaAwsgirapiserviceState>();
         let store = state.lock();
         store
-            .functions
-            .get(name)
+            .function("us-east-1", name)
             .map_or(0, |record| record.async_invocations.len())
     }
 }

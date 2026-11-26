@@ -100,7 +100,7 @@ pub fn run_outcome(run: &Result<Invoked, Unrunnable>) -> DurableOutcome {
 /// while its invocation ran — is one there is nothing to settle.
 pub fn settle(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     name: &str,
     outcome: &DurableOutcome,
 ) {

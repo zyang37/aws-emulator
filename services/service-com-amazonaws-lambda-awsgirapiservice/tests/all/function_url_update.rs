@@ -196,8 +196,7 @@ fn stored_config(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .and_then(|record| record.url_configs.get(qualifier))
         .map(|config| {
             (

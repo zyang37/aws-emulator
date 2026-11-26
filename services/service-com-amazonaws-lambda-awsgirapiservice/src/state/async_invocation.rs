@@ -226,9 +226,11 @@ pub fn deliver(
     // to that attempt rather than settling it as an event nothing ever delivered. Which of
     // the two reaches the entry first is the host's to decide; what the entry comes to is
     // not.
-    mark_attempt_pending(state, &invocation.function_name, &invocation.request_id);
+    mark_attempt_pending(state, &invocation.function_key(), &invocation.request_id);
     let state = ::engine::ServiceState::clone(state);
-    let function_name = invocation.function_name.clone();
+    // The function the event is delivered to, in the Region it was accepted in: a function
+    // is a regional resource, so the name alone does not say which one.
+    let function_name = invocation.function_key();
     let request_id = invocation.request_id.clone();
     // When this event was accepted, which is what its age is measured from: the window a
     // throttled event is attempted again inside runs from the acceptance
@@ -475,7 +477,7 @@ struct Claimed {
 /// attempt's own claim then reports as nothing to deliver to.
 fn first_attempt_in(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
 ) -> Duration {
     let mut store = state.lock();
@@ -496,7 +498,7 @@ fn first_attempt_in(
 /// Does nothing when the store holds no such entry, which is nothing to deliver to.
 fn mark_attempt_pending(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
 ) {
     let mut store = state.lock();
@@ -520,7 +522,7 @@ fn mark_attempt_pending(
 #[must_use]
 pub fn event_retention_of(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
 ) -> Duration {
     let mut store = state.lock();
@@ -545,7 +547,7 @@ pub fn event_retention_of(
 /// to act on and not an outcome the clock writes.
 fn requeue(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
     next_in: Duration,
 ) {
@@ -568,7 +570,7 @@ fn requeue(
 /// event may already have made room with it — in which case there is nothing to deliver to.
 fn claim(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
 ) -> Option<Claimed> {
     let mut store = state.lock();
@@ -596,7 +598,7 @@ fn claim(
 /// the store still holds it.
 fn settle(
     state: &::engine::ServiceState<ComAmazonawsLambdaAwsgirapiserviceState>,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
     outcome: AsyncInvocationOutcome,
 ) {
@@ -609,7 +611,7 @@ fn settle(
 /// The queue entry `request_id` names on `function`, or `None` when the store holds neither.
 fn entry_of<'store>(
     store: &'store mut ComAmazonawsLambdaAwsgirapiserviceState,
-    function: &str,
+    function: &FunctionKey,
     request_id: &str,
 ) -> Option<&'store mut AsyncInvocationRecord> {
     store

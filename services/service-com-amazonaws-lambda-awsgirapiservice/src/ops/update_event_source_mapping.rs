@@ -464,7 +464,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         store.materialize_all(now);
 
         {
-            let Some(record) = store.event_source_mappings.get(&input.uuid) else {
+            // A mapping is a regional resource: one created in another Region is not held
+            // here, so it is refused exactly as an unheld UUID is.
+            let Some(record) = store.event_source_mapping_in(&region, &input.uuid) else {
                 // A mapping is addressed by its own identifier, which the request already
                 // carries, so the refusal is the fixed sentence rather than the resource
                 // named back — the same sentence every other operation on a mapping
@@ -718,7 +720,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // decided.
         let destination_role = retarget_role.clone().or_else(|| {
             let mapping = store.event_source_mappings.get(&input.uuid)?;
-            let function = store.functions.get(&mapping.function_name)?;
+            let function = store.mapped_function(mapping)?;
             let version = mapping
                 .function_qualifier
                 .as_deref()
@@ -736,7 +738,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(invalid_parameter(message));
         }
 
-        let Some(record) = store.event_source_mappings.get_mut(&input.uuid) else {
+        let Some(record) = store.event_source_mapping_in_mut(&region, &input.uuid) else {
             return Err(service_error(
                 "Lambda lost the event source mapping between resolving it and updating it",
             ));

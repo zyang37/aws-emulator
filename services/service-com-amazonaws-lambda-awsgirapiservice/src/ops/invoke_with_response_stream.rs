@@ -556,8 +556,12 @@ impl<Eng: Send + Sync + 'static> InvokeWithResponseStream<Eng> {
         // environment serves it (`crate::state::execution_slot`).
         // A request the pool had no room for is answered the modelled 429 and metered as one
         // request the service throttled, exactly as on `Invoke` (`crate::state::metrics`).
-        let admitted = match crate::state::admit_invocation(&state, &function_name, &qualifier, now)
-        {
+        let admitted = match crate::state::admit_invocation(
+            &state,
+            &crate::state::function_key(&region, &function_name),
+            &qualifier,
+            now,
+        ) {
             Ok(admitted) => admitted,
             Err(refused) => {
                 crate::state::publish_throttle(&*self.engine, &metered);

@@ -497,8 +497,7 @@ async fn put_and_get_round_trip_the_document_on_the_resource_the_arn_names() {
         let held = engine
             .state::<ComAmazonawsLambdaAwsgirapiserviceState>()
             .lock()
-            .functions
-            .get(&function)
+            .function("us-east-1", &function)
             .map(|record| {
                 record
                     .policies
@@ -811,8 +810,7 @@ async fn the_resource_policy_operations_refuse_what_they_cannot_store_or_report(
     let held = engine
         .state::<ComAmazonawsLambdaAwsgirapiserviceState>()
         .lock()
-        .functions
-        .get("known")
+        .function("us-east-1", "known")
         .map(|record| record.policies.len());
     assert_eq!(
         held,

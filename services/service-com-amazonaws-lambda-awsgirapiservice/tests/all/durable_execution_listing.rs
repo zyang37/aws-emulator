@@ -280,8 +280,7 @@ fn start_execution(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let record = store
-        .functions
-        .get_mut(function)
+        .function_mut("us-east-1", function)
         .unwrap_or_else(|| panic!("case {name}: the store must hold the function {function}"));
     match record.start_durable_execution(name, version, &[], started) {
         DurableExecutionStart::Started(arn) => arn,
@@ -301,8 +300,7 @@ fn settle_execution(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let record = store
-        .functions
-        .get_mut(function)
+        .function_mut("us-east-1", function)
         .unwrap_or_else(|| panic!("case {name}: the store must hold the function {function}"));
     let execution = record
         .durable_executions
@@ -516,8 +514,7 @@ async fn a_listed_execution_reports_the_record_the_store_holds() {
     let restarted = {
         let mut store = state.lock();
         let record = store
-            .functions
-            .get_mut("durable")
+            .function_mut("us-east-1", "durable")
             .expect("the store must hold the function");
         record.start_durable_execution("alpha", VERSION_LATEST, &[], base)
     };
@@ -935,8 +932,7 @@ async fn a_running_execution_is_reported_timed_out_once_its_timeout_falls_due() 
         let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
         let mut store = state.lock();
         let record = store
-            .functions
-            .get_mut("durable")
+            .function_mut("us-east-1", "durable")
             .expect("the store must hold the function");
         let execution = record
             .durable_executions

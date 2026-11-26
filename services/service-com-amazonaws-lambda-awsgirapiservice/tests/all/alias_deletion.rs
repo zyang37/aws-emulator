@@ -51,8 +51,7 @@ fn stored_aliases(engine: &Arc<engine::InMemoryEngine>, function: &str) -> Vec<S
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .map(|record| record.aliases.keys().cloned().collect())
         .unwrap_or_default()
 }
@@ -62,8 +61,7 @@ fn stored_url_qualifiers(engine: &Arc<engine::InMemoryEngine>, function: &str) -
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .map(|record| record.url_configs.keys().cloned().collect())
         .unwrap_or_default()
 }

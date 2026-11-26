@@ -235,8 +235,7 @@ async fn account_settings_report_the_stored_functions_and_their_reserved_concurr
                 let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
                 let mut store = state.lock();
                 let stored = store
-                    .functions
-                    .get_mut(function.name)
+                    .function_mut("us-east-1", function.name)
                     .unwrap_or_else(|| panic!("case {:?}: CreateFunction stored no record for {:?}", case.name, function.name));
                 stored.reserved_concurrent_executions = Some(reserved);
             }

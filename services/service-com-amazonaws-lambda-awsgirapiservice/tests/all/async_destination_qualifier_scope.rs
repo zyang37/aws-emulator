@@ -523,8 +523,7 @@ async fn settled(
             let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
             let store = state.lock();
             store
-                .functions
-                .get(function)
+                .function("us-east-1", function)
                 .map(|held| {
                     held.async_invocations
                         .iter()

@@ -256,7 +256,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     async fn handle(
         &self,
         input: Self::Input,
-        _ctx: &smithy_server_runtime::OperationContext<'_>,
+        ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(DeleteEventSourceMappingErrorModeled::ServiceException(
@@ -269,13 +269,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         let now = ::std::time::SystemTime::now();
+        let region = crate::state::request_region(ctx);
         let mut store = state.lock();
         // The store is first brought up to whatever the clock already made due, so a
         // mapping whose own removal was already owed is gone before this call looks for
         // it: deleting that one is a delete of a mapping this account no longer holds.
         store.materialize_all(now);
 
-        let Some(record) = store.event_source_mappings.get_mut(&input.uuid) else {
+        // A mapping is a regional resource: one created in another Region is not held here.
+        let Some(record) = store.event_source_mapping_in_mut(&region, &input.uuid) else {
             return Err(
                 DeleteEventSourceMappingErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {

@@ -152,14 +152,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // still processing": the callback stays open and the next heartbeat is due its
         // `HeartbeatTimeoutSeconds` from now. The call carries no data of the execution, which
         // is why this operation binds no KMS failure.
+        // A callback belongs to an execution of a function, which is a regional resource.
+        let region = crate::state::request_region(ctx);
         crate::state::signal_callback(
             &state,
+            &region,
             &input.callback_id,
             &crate::state::CallbackSignal::Heartbeat,
             now,
         )
         .map_err(|refused| refusal(refused, &input.callback_id))?;
-        let _ = ctx;
         Ok(SendDurableExecutionCallbackHeartbeatOutput {})
     }
 }

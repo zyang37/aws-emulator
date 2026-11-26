@@ -105,7 +105,15 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
         let in_use = self.unreserved_concurrent_executions();
         AccountConcurrency {
             unreserved_concurrent_executions: in_use,
-            claimed_account_concurrency: in_use.saturating_add(self.allocated_concurrency()),
+            // The series carry no Region dimension, so what is claimed is summed over every
+            // Region's own allocation (each is weighed per Region,
+            // [`Self::allocated_concurrency`]).
+            claimed_account_concurrency: in_use.saturating_add(
+                self.function_regions()
+                    .iter()
+                    .map(|region| self.allocated_concurrency(region))
+                    .fold(0i32, i32::saturating_add),
+            ),
         }
     }
 
@@ -119,7 +127,7 @@ impl ComAmazonawsLambdaAwsgirapiserviceState {
         self.functions
             .iter()
             .filter(|(_, function)| function.concurrent_executions > 0)
-            .map(|(name, function)| (name.clone(), function.concurrent_executions))
+            .map(|(key, function)| (key.name.clone(), function.concurrent_executions))
             .collect()
     }
 }

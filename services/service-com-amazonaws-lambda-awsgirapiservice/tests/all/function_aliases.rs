@@ -522,8 +522,7 @@ async fn an_alias_is_created_from_the_request_and_read_back() {
         let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
         let store = state.lock();
         let record = store
-            .functions
-            .get(case.function)
+            .function("us-east-1", case.function)
             .unwrap_or_else(|| panic!("case {label:?}: the function must be stored"));
         let stored: Vec<(String, String, Option<String>)> = record
             .aliases
@@ -679,8 +678,7 @@ async fn a_request_no_alias_can_satisfy_is_refused() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("refusals")
+        .function("us-east-1", "refusals")
         .expect("the function must be stored");
     let names: Vec<&String> = record.aliases.keys().collect();
     assert_eq!(
@@ -724,8 +722,7 @@ async fn an_all_digit_alias_name_is_refused() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("digit-names")
+        .function("us-east-1", "digit-names")
         .expect("the function must be stored");
     assert!(
         record.aliases.is_empty(),
@@ -788,8 +785,7 @@ async fn a_second_version_that_is_not_a_version_number_is_refused() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("unnumbered-shift")
+        .function("us-east-1", "unnumbered-shift")
         .expect("the function must be stored");
     let names: Vec<&String> = record.aliases.keys().collect();
     assert_eq!(

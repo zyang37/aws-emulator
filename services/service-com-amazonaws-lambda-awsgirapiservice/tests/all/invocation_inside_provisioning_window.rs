@@ -238,7 +238,7 @@ fn queued(
 ) -> (Vec<AsyncInvocationRecord>, Option<SystemTime>) {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
-    let Some(function) = store.functions.get(name) else {
+    let Some(function) = store.function("us-east-1", name) else {
         return (Vec::new(), None);
     };
     (

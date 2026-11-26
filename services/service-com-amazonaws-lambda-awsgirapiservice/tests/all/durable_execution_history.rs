@@ -232,8 +232,7 @@ fn start_execution(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let record = store
-        .functions
-        .get_mut(function)
+        .function_mut("us-east-1", function)
         .unwrap_or_else(|| panic!("case {name}: the store must hold the function {function}"));
     match record.start_durable_execution(name, VERSION_LATEST, payload, started) {
         DurableExecutionStart::Started(arn) => arn,
@@ -259,8 +258,7 @@ fn append_event(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let execution = store
-        .functions
-        .get_mut(function)
+        .function_mut("us-east-1", function)
         .and_then(|record| record.durable_executions.get_mut(name))
         .unwrap_or_else(|| panic!("case {name}: the function must hold the execution"));
     let mut event = execution.next_event(event_type, at);

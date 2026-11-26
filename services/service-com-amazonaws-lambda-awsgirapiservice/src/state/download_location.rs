@@ -176,6 +176,9 @@ pub fn addresses_download_store(path: &str) -> bool {
 pub enum DownloadTarget {
     /// A function's deployment package, at the revision the location was reported for.
     FunctionPackage {
+        /// The Region the package is held in, which the download bucket names: a function
+        /// is a regional resource, so this is part of WHICH package is named.
+        region: String,
         /// The bare function name.
         name: String,
         /// The revision the reported location belongs to, which is the unpublished
@@ -224,6 +227,7 @@ pub fn parse_download_target(path: &str) -> Option<DownloadTarget> {
                 return None;
             }
             Some(DownloadTarget::FunctionPackage {
+                region,
                 name: name.strip_suffix('-')?.to_string(),
                 revision_id: revision_id.to_string(),
             })

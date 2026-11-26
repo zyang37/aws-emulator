@@ -292,8 +292,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // different sentences. A function that RESERVES capacity has already committed it
         // and the check above keeps this allocation inside that reservation, so this call
         // draws nothing further from the pool.
-        let committed_elsewhere = store.reserved_concurrency_except(None).saturating_add(
-            store.unreserved_provisioned_concurrency_except(Some((
+        let committed_elsewhere = store.reserved_concurrency_except(&region, None).saturating_add(
+            store.unreserved_provisioned_concurrency_except(&region, Some((
                 &reference.name,
                 Some(&qualifier),
             ))),
@@ -317,7 +317,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )));
         }
 
-        let Some(record) = store.functions.get_mut(&reference.name) else {
+        let Some(record) = store.function_mut(&region, &reference.name) else {
             return Err(service_error(
                 "Lambda lost the function record between resolving it and provisioning \
                  concurrency for it",

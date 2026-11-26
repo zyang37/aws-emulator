@@ -610,8 +610,7 @@ pub(crate) fn start_execution(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let mut store = state.lock();
     let record = store
-        .functions
-        .get_mut(function)
+        .function_mut("us-east-1", function)
         .unwrap_or_else(|| panic!("the store must hold the function {function}"));
     match record.start_durable_execution(name, VERSION_LATEST, payload, SystemTime::now()) {
         DurableExecutionStart::Started(arn) => arn,
@@ -632,8 +631,7 @@ pub(crate) fn current_token(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function("us-east-1", function)
         .and_then(|record| record.durable_executions.get(name))
         .and_then(|execution| execution.current_checkpoint_token().map(str::to_string))
 }

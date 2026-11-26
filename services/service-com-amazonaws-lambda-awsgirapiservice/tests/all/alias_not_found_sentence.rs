@@ -290,8 +290,7 @@ async fn an_alias_the_function_does_not_hold_is_refused_by_its_arn() {
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     let record = store
-        .functions
-        .get("ghosted")
+        .function("us-east-1", "ghosted")
         .expect("the function must be stored");
     assert_eq!(
         record.aliases.keys().cloned().collect::<Vec<_>>(),

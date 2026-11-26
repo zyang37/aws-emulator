@@ -246,9 +246,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(invalid_parameter(message));
         }
 
+        // A mapping is a regional resource, so only the mappings created in the Region the
+        // request was sent to are listed at all.
         let entries: Vec<&crate::state::EventSourceMappingRecord> = store
-            .event_source_mappings
-            .values()
+            .event_source_mappings_in(&region)
             .filter(|mapping| {
                 event_source_filter
                     .is_none_or(|arn| mapping.event_source_arn.as_deref() == Some(arn))

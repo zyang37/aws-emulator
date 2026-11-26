@@ -198,8 +198,7 @@ fn queued(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(name)
+        .function("us-east-1", name)
         .map(|record| {
             record
                 .async_invocations

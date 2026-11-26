@@ -227,7 +227,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             let entries = if replicas_only {
                 Vec::new()
             } else {
-                store.listed_functions(all_versions)
+                store.listed_functions(&region, all_versions)
             };
 
             // The marker is the key of the last entry the previous page returned, so the
