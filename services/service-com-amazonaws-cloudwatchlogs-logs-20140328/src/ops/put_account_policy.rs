@@ -306,7 +306,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // `PutDataProtectionPolicy` holds a log-group-level document to.
         for destination in &policy.findings_destination_log_groups {
             let destination_name = crate::state::log_group_name_from_identifier(destination);
-            if !store.log_groups.contains_key(destination_name) {
+            if !store.has_log_group(&region, destination_name) {
                 return Err(invalid(format!(
                     "the findings destination log group '{destination_name}' does not exist"
                 )));

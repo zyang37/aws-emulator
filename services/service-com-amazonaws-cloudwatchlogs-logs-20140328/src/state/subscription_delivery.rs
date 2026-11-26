@@ -421,11 +421,12 @@ pub fn health_check(
 /// ([`SubscriptionFilterRecord::destination_unhealthy`](super::SubscriptionFilterRecord)).
 pub fn deliveries(
     store: &ComAmazonawsCloudwatchlogsLogs20140328State,
+    region: &str,
     log_group_name: &str,
     log_stream_name: &str,
     events: &[StoredEvent],
 ) -> Vec<Delivery> {
-    let Some(group) = store.log_groups.get(log_group_name) else {
+    let Some(group) = store.log_group(region, log_group_name) else {
         return Vec::new();
     };
     let owner = ::engine::emulator_account_id();
@@ -717,7 +718,9 @@ pub async fn deliver<Eng: Send + Sync + 'static>(
         }
     }
     super::emf::publish(engine, &datapoints);
-    mark_destinations_unhealthy(engine, &refused);
+    // Every envelope of one ingestion comes from one log group of the Region the batch was
+    // written in, so that Region is where the refusing filters are.
+    mark_destinations_unhealthy(engine, fallback_region, &refused);
 }
 
 /// Hand one health check ([`health_check`]) to the destination a `PutSubscriptionFilter`
@@ -835,6 +838,7 @@ async fn withheld_by_delivery_role(
 /// delivery that failed, not to whatever the group holds afterwards.
 fn mark_destinations_unhealthy<Eng: Send + Sync + 'static>(
     engine: &Eng,
+    region: &str,
     refused: &[(String, String)],
 ) {
     if refused.is_empty() {
@@ -846,8 +850,7 @@ fn mark_destinations_unhealthy<Eng: Send + Sync + 'static>(
     let mut store = state.lock();
     for (log_group_name, filter_name) in refused {
         if let Some(filter) = store
-            .log_groups
-            .get_mut(log_group_name)
+            .log_group_mut(region, log_group_name)
             .and_then(|group| group.subscription_filters.get_mut(filter_name))
         {
             filter.destination_unhealthy = true;

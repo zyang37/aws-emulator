@@ -176,10 +176,10 @@ impl Observed {
             .unwrap_or_default()
     }
 
-    /// Whether the CloudWatch Logs store holds the group `name`.
+    /// Whether the CloudWatch Logs store holds a group `name` in any Region.
     fn holds_log_group(&self, name: &str) -> bool {
         let store = logs::service_state(&*self.engine).expect("the CloudWatch Logs store");
-        let holds = store.lock().log_groups.contains_key(name);
+        let holds = store.lock().log_groups.keys().any(|key| key.name == name);
         holds
     }
 

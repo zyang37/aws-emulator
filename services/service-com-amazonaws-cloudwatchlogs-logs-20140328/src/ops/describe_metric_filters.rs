@@ -223,9 +223,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata, and this operation reports: it reads the
-        // store and writes nothing.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DescribeMetricFiltersError::from(
@@ -259,7 +259,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // a refusal rather than an empty page. A request that names none lists the
         // account's filters across every log group.
         if let Some(name) = input.log_group_name.as_deref() {
-            let Some(group) = store.log_groups.get(name) else {
+            let Some(group) = store.log_group(&region, name) else {
                 return Err(
                     DescribeMetricFiltersErrorModeled::ResourceNotFoundException(
                         ResourceNotFoundException {
@@ -315,8 +315,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // it here. The log group name breaks a tie between two groups' filters of the same
         // name, so the order — and the cursor that resumes in it — is total.
         let mut matching: Vec<(&str, &crate::state::MetricFilterRecord)> = store
-            .log_groups
-            .values()
+            .log_groups_in(&region)
             .filter(|group| {
                 input
                     .log_group_name

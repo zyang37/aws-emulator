@@ -31,13 +31,14 @@
 //! update patch something else on a group that has one.
 
 use ::std::collections::BTreeMap;
+use ::std::ops::Bound;
 use ::std::time::SystemTime;
 
 use ::serde_json::{Map, Value};
 use ::service_com_amazonaws_cloudwatchlogs_logs_20140328::state as logs;
 
 use super::{
-    epoch_millis, require_held, require_value, text, window, LogsState, NativeRefusal,
+    epoch_millis, require_held, require_value, text, LogsState, NativeRefusal,
     NativeResourceProvider,
 };
 
@@ -144,20 +145,26 @@ impl NativeResourceProvider for LogGroupProvider {
     }
 
     fn read(&self, region: &str, identifier: &str) -> Option<Value> {
-        // The owning service holds its log groups in ONE namespace, so a group is the same
-        // group whichever Region a call that names it was signed for.
-        let _ = region;
-        self.state.lock().log_groups.get(identifier).map(model)
+        // The owning service holds a log group in the Region it was created in, so a group
+        // is resolved among the groups of the Region the call naming it was signed for.
+        self.state.lock().log_group(region, identifier).map(model)
     }
 
     fn list(&self, region: &str, after: Option<&str>, limit: usize) -> Vec<(String, Value)> {
-        let _ = region;
-        // The owning store keys its groups by name, so its own ordered range IS the
-        // window a listing pages over — nothing is sorted, and nothing outside the
-        // window is read.
+        // The owning store keys its groups by Region and then name, so one Region's ordered
+        // range IS the window a listing pages over — nothing is sorted, and nothing outside
+        // the window is read.
         let store = self.state.lock();
-        window(&store.log_groups, after, limit)
-            .map(|(name, group)| (name.clone(), model(group)))
+        let start = after.map_or_else(
+            || Bound::Included(logs::RegionalKey::new(region, "")),
+            |after| Bound::Excluded(logs::RegionalKey::new(region, after)),
+        );
+        store
+            .log_groups
+            .range((start, Bound::Unbounded))
+            .take_while(|(key, _group)| key.region == region)
+            .take(limit)
+            .map(|(key, group)| (key.name.clone(), model(group)))
             .collect()
     }
 
@@ -199,7 +206,7 @@ impl NativeResourceProvider for LogGroupProvider {
         // The group is created in the owning service's store under its own rules: a name
         // it already holds is that service's own already-exists verdict, and its quota
         // bounds what this create may add.
-        if store.log_groups.contains_key(identifier) {
+        if store.has_log_group(region, identifier) {
             return Err(NativeRefusal::AlreadyExists);
         }
         if store.log_groups.len() >= logs::MAX_LOG_GROUPS {
@@ -208,7 +215,7 @@ impl NativeResourceProvider for LogGroupProvider {
         let mut group = logs::LogGroupRecord::new(region, identifier, epoch_millis(at));
         desired.apply(&mut group);
         let created = model(&group);
-        store.log_groups.insert(identifier.to_string(), group);
+        store.insert_log_group(group);
         Ok(created)
     }
 
@@ -219,13 +226,12 @@ impl NativeResourceProvider for LogGroupProvider {
         properties: &Value,
         at: SystemTime,
     ) -> Result<Value, NativeRefusal> {
-        // One namespace per account, and a group's record carries no instant a model
-        // changes.
-        let _ = (region, at);
+        // A group is resolved in the Region the call was signed for, and a group's record
+        // carries no instant a model changes.
+        let _ = at;
         let mut store = self.state.lock();
         let held = store
-            .log_groups
-            .get(identifier)
+            .log_group(region, identifier)
             .ok_or(NativeRefusal::NotFound)?;
         let (arn, class, kms_key_id) = (
             held.arn.clone(),
@@ -242,19 +248,17 @@ impl NativeResourceProvider for LogGroupProvider {
             },
         )?;
         let group = store
-            .log_groups
-            .get_mut(identifier)
+            .log_group_mut(region, identifier)
             .ok_or(NativeRefusal::NotFound)?;
         desired.apply(group);
         Ok(model(group))
     }
 
     fn delete(&self, region: &str, identifier: &str, at: SystemTime) -> Result<(), NativeRefusal> {
-        let _ = (region, at);
+        let _ = at;
         let mut store = self.state.lock();
         let group = store
-            .log_groups
-            .get(identifier)
+            .log_group(region, identifier)
             .ok_or(NativeRefusal::NotFound)?;
         // Deletion protection "blocks all deletion operations until it is explicitly
         // disabled", so the owning service raises its own error about the group as it is —
@@ -264,7 +268,7 @@ impl NativeResourceProvider for LogGroupProvider {
                 logs::log_group_delete_protected_message(),
             ));
         }
-        store.log_groups.remove(identifier);
+        store.remove_log_group(region, identifier);
         Ok(())
     }
 }

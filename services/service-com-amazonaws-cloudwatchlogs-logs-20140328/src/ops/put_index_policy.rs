@@ -169,9 +169,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; the group this policy attaches to comes
-        // from the request's `logGroupIdentifier`, not from its headers.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             PutIndexPolicyError::from(PutIndexPolicyErrorModeled::ServiceUnavailableException(
@@ -223,7 +223,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             crate::state::log_group_name_from_identifier(&input.log_group_identifier).to_string();
         // A log group the account does not hold is refused the way this surface words a
         // missing group ([`crate::state::INDEX_POLICY_LOG_GROUP_NOT_FOUND_MESSAGE`]).
-        let Some(group) = store.log_groups.get_mut(&log_group_name) else {
+        let Some(group) = store.log_group_mut(&region, &log_group_name) else {
             return Err(PutIndexPolicyErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(

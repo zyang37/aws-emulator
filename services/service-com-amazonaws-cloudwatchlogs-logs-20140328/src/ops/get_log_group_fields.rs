@@ -326,8 +326,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation answers from the store.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             GetLogGroupFieldsError::from(
@@ -388,7 +389,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // like a group that has ingested nothing — answers an empty result rather than a
             // missing-resource refusal. The not-found boundary of this surface is on the
             // pointers and data sources a query names, not on this name.
-            let Some(group) = store.log_groups.get(&log_group_name) else {
+            let Some(group) = store.log_group(&region, &log_group_name) else {
                 return Ok(GetLogGroupFieldsOutput {
                     log_group_fields: Some(Vec::new()),
                 });

@@ -202,9 +202,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation reports on stored queries and
-        // needs none of it.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DescribeQueriesError::from(
@@ -235,7 +235,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // group this account does not hold is a missing resource rather than an empty page,
         // the way every other operation of this service that NAMES a log group answers.
         if let Some(log_group_name) = input.log_group_name.as_deref() {
-            if !store.log_groups.contains_key(log_group_name) {
+            if !store.has_log_group(&region, log_group_name) {
                 return Err(DescribeQueriesErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
                         message: Some(crate::state::resource_not_found_message("log group")),

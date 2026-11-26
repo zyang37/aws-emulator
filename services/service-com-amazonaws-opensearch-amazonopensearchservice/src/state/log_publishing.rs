@@ -561,26 +561,27 @@ pub fn deliver<Eng: Send + Sync + 'static>(engine: &Eng, records: &[PublishedRec
     let mut store = state.lock();
     for record in records {
         let ingested_at = logs::now_ms();
+        // The destination group lives in the Region its ARN names, so it is resolved there.
+        let group_region = logs::arn_region(&record.log_group_arn)
+            .unwrap_or(&record.region)
+            .to_string();
         // The data identifiers the data protection policies in force for the group name: such
         // a policy masks what is ingested into the group, by whichever path the records
         // arrive.
         let data_identifiers = store
-            .log_groups
-            .get(&record.log_group_name)
+            .log_group(&group_region, &record.log_group_name)
             .map(|group| store.data_protection_identifiers_for(group))
             .unwrap_or_default();
         // The customer managed key the destination group is associated with, under which the
         // data it takes in is encrypted — by whichever path the records arrive.
         let ingest_kms_key_id = store
-            .log_groups
-            .get(&record.log_group_name)
+            .log_group(&group_region, &record.log_group_name)
             .and_then(|group| group.kms_key_id.clone());
         // The transformer in force for the destination group transforms what that group takes
         // in — by whichever path the records arrive — so a delivered record is stored with the
         // fields that pipeline produced from it, like any other ingested event.
         let transformer = store
-            .log_groups
-            .get(&record.log_group_name)
+            .log_group(&group_region, &record.log_group_name)
             .map(|group| logs::active_transformer::pipeline(&store, group))
             .unwrap_or_default();
         let stored = logs::StoredEvent {
@@ -593,8 +594,7 @@ pub fn deliver<Eng: Send + Sync + 'static>(engine: &Eng, records: &[PublishedRec
             ingest_kms_key_id,
         };
         let Some(group) = store
-            .log_groups
-            .get_mut(&record.log_group_name)
+            .log_group_mut(&group_region, &record.log_group_name)
             .filter(|group| group.log_group_arn == record.log_group_arn)
         else {
             // The option names a group the ACCOUNT owns; nothing here creates one, so a

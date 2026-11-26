@@ -454,8 +454,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let encrypted_under = {
             let store = state.lock();
             store
-                .log_groups
-                .get(&log_group_name)
+                .log_group(&region, &log_group_name)
                 .map(|group| {
                     (
                         group.log_group_arn.clone(),
@@ -524,7 +523,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // "Lists log events from the specified log group": there is nothing to list until
         // that group exists.
-        let Some(group) = store.log_groups.get(&scan.log_group_name) else {
+        let Some(group) = store.log_group(&region, &scan.log_group_name) else {
             return Err(FilterLogEventsErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

@@ -52,7 +52,7 @@ pub fn import_log_group<Eng: Send + Sync + 'static>(
     let mut store = state.lock();
     let group = store
         .log_groups
-        .entry(IMPORT_LOG_GROUP_NAME.to_string())
+        .entry(logs::RegionalKey::new(region, IMPORT_LOG_GROUP_NAME))
         .or_insert_with(|| logs::LogGroupRecord::new(region, IMPORT_LOG_GROUP_NAME, created_at));
     Some(group.arn.clone())
 }

@@ -201,9 +201,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata, and this operation reports: it reads the
-        // store and writes nothing.
-        let _ = ctx;
+        // This operation reports: it reads the store and writes nothing. The resource-scoped
+        // policies it reports are the ones attached to the log groups of the Region the
+        // request is addressed to, since a log group belongs to the Region it was created in.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DescribeResourcePoliciesError::from(
@@ -299,15 +300,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     .collect()
             } else {
                 store
-                    .log_groups
-                    .iter()
-                    .filter(|(name, _)| {
+                    .log_groups_in(&region)
+                    .filter(|group| {
                         wanted_group
                             .as_deref()
-                            .is_none_or(|wanted| wanted == name.as_str())
+                            .is_none_or(|wanted| wanted == group.name.as_str())
                     })
-                    .filter_map(|(name, group)| {
-                        group.resource_policy.as_ref().map(|policy| (name.clone(), policy))
+                    .filter_map(|group| {
+                        group
+                            .resource_policy
+                            .as_ref()
+                            .map(|policy| (group.name.clone(), policy))
                     })
                     .collect()
             };

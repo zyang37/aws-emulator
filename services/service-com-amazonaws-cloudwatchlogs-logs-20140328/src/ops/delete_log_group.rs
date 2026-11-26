@@ -159,8 +159,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation needs none of it.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DeleteLogGroupError::from(DeleteLogGroupErrorModeled::ServiceUnavailableException(
@@ -171,7 +172,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
         let mut store = state.lock();
 
-        let Some(group) = store.log_groups.get(&input.log_group_name) else {
+        let Some(group) = store.log_group(&region, &input.log_group_name) else {
             return Err(DeleteLogGroupErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),
@@ -195,7 +196,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         // Removing the record removes the group's streams and their events with it.
-        store.log_groups.remove(&input.log_group_name);
+        store.remove_log_group(&region, &input.log_group_name);
 
         Ok(DeleteLogGroupOutput)
     }

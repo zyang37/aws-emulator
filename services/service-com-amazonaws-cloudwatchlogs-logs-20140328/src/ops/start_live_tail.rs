@@ -215,8 +215,9 @@ impl<Eng: Send + Sync + 'static> StartLiveTail<Eng> {
         &self,
         protocol: &dyn ServerHttpProtocol,
         req: &Request,
+        region: &str,
     ) -> Result<Response, StartLiveTailErrorModeled> {
-        let (session, session_start) = self.open(protocol, req)?;
+        let (session, session_start) = self.open(protocol, req, region)?;
 
         // The body opens with the frame a client reads the OUTPUT shape out of, before any
         // frame of the session: `StartLiveTailResponse`'s only member is the stream itself,
@@ -275,6 +276,7 @@ impl<Eng: Send + Sync + 'static> StartLiveTail<Eng> {
         &self,
         protocol: &dyn ServerHttpProtocol,
         req: &Request,
+        region: &str,
     ) -> Result<
         (
             crate::state::live_tail::SessionHandle,
@@ -326,7 +328,7 @@ impl<Eng: Send + Sync + 'static> StartLiveTail<Eng> {
             std::collections::BTreeMap::new();
         for identifier in &input.log_group_identifiers {
             let name = crate::state::log_group_name_from_identifier(identifier);
-            let Some(group) = store.log_groups.get(name) else {
+            let Some(group) = store.log_group(region, name) else {
                 return Err(StartLiveTailErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
                         message: Some(LOG_GROUP_MISSING_MESSAGE.to_string()),
@@ -367,6 +369,7 @@ impl<Eng: Send + Sync + 'static> StartLiveTail<Eng> {
             &mut store,
             session_start.session_id.as_deref().unwrap_or_default(),
             crate::state::live_tail::SessionRecord::new(
+                region.to_string(),
                 groups,
                 input.log_stream_names.clone(),
                 input.log_stream_name_prefixes.clone(),
@@ -503,7 +506,10 @@ impl<Eng: Send + Sync + 'static> service_common::event_stream::EventStreamOperat
     ) -> BoxFuture<'r, Response> {
         Box::pin(async move {
             let protocol = svc.definition().protocol();
-            let response = match self.respond(protocol, req).await {
+            // A log group belongs to the Region it was created in, so the groups a session
+            // tails are the ones the Region this request is addressed to holds.
+            let region = crate::state::request_region(ctx.parts());
+            let response = match self.respond(protocol, req, &region).await {
                 Ok(response) => response,
                 Err(error) => error_response(protocol, &error),
             };

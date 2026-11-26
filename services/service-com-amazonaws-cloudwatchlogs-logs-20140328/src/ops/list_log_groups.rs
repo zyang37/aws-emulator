@@ -293,8 +293,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let invalid = |message: String| {
             ListLogGroupsError::from(ListLogGroupsErrorModeled::InvalidParameterException(
@@ -373,8 +374,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The store keys groups by name, so iteration is already in name order.
         let matching: Vec<&crate::state::LogGroupRecord> = store
-            .log_groups
-            .values()
+            .log_groups_in(&region)
             // "Use this parameter to limit the returned log groups to only those with
             // names that match the pattern that you specify."
             .filter(|group| {

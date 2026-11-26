@@ -252,7 +252,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .into());
             }
 
-            if store.log_groups.contains_key(&input.log_group_name) {
+            if store.has_log_group(&region, &input.log_group_name) {
                 return Err(CreateLogGroupErrorModeled::ResourceAlreadyExistsException(
                     ResourceAlreadyExistsException {
                         message: Some("The specified log group already exists".to_string()),
@@ -294,7 +294,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The collision is judged again under the guard the group is inserted beneath: the key
         // resolution above released it, and a create that landed in that span owns the name.
-        if store.log_groups.contains_key(&input.log_group_name) {
+        if store.has_log_group(&region, &input.log_group_name) {
             return Err(CreateLogGroupErrorModeled::ResourceAlreadyExistsException(
                 ResourceAlreadyExistsException {
                     message: Some("The specified log group already exists".to_string()),
@@ -314,7 +314,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
         }
-        store.log_groups.insert(input.log_group_name.clone(), group);
+        store.insert_log_group(group);
 
         Ok(CreateLogGroupOutput)
     }

@@ -87,9 +87,10 @@ pub fn destination_probes<'a, Eng: Send + Sync + 'static>(
     for (arn, name) in destinations {
         // A group the account does not hold under that name is no destination at all, so
         // there is nothing there to probe; the create's own refusal is what reports it.
+        // The group lives in the Region its ARN names, so it is resolved there.
+        let group_region = logs::arn_region(arn).unwrap_or_default();
         if store
-            .log_groups
-            .get(name)
+            .log_group(group_region, name)
             .is_none_or(|group| group.log_group_arn != arn)
         {
             continue;
@@ -104,7 +105,9 @@ pub fn destination_probes<'a, Eng: Send + Sync + 'static>(
             // test event in that stream has been probed, so nothing is written there again
             // — the proof a reader finds is one test event per probe stream, not one per
             // call that configured the destination.
-            if already_probed(&store, name, stream) || !probed.insert((name, stream)) {
+            if already_probed(&store, group_region, name, stream)
+                || !probed.insert((name, stream))
+            {
                 continue;
             }
             probes.push(PublishedRecord {
@@ -120,17 +123,17 @@ pub fn destination_probes<'a, Eng: Send + Sync + 'static>(
     probes
 }
 
-/// Whether the group stored under `log_group_name` already holds this service's test event in
-/// its `log_stream_name` stream — the one thing that says the destination has been probed for
-/// that writer already.
+/// Whether the group `region` holds under `log_group_name` already holds this service's test
+/// event in its `log_stream_name` stream — the one thing that says the destination has been
+/// probed for that writer already.
 fn already_probed(
     store: &logs::ComAmazonawsCloudwatchlogsLogs20140328State,
+    region: &str,
     log_group_name: &str,
     log_stream_name: &str,
 ) -> bool {
     store
-        .log_groups
-        .get(log_group_name)
+        .log_group(region, log_group_name)
         .and_then(|group| group.streams.get(log_stream_name))
         .is_some_and(|stream| {
             stream

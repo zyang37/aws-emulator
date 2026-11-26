@@ -1668,7 +1668,7 @@ pub(crate) fn publish_log_line(
     let mut store = state.lock();
     let group = store
         .log_groups
-        .entry(group_name.clone())
+        .entry(logs::RegionalKey::new(REGION, &group_name))
         .or_insert_with(|| logs::LogGroupRecord::new(REGION, &group_name, at_ms));
     let stream = group
         .streams
@@ -1748,7 +1748,7 @@ pub(crate) fn publish_function_runs(
         let mut store = state.lock();
         let group = store
             .log_groups
-            .entry(group_name.clone())
+            .entry(logs::RegionalKey::new(REGION, &group_name))
             .or_insert_with(|| logs::LogGroupRecord::new(REGION, &group_name, at_ms));
         let stream = group
             .streams

@@ -145,6 +145,9 @@ impl LogDeliveryRecord {
     /// Settle this configuration against `groups_present`, the destination log groups
     /// CloudWatch Logs was found to hold, if `now` is past its due instant.
     ///
+    /// Both sets name a group by the Region it lives in and its name, because a log group
+    /// belongs to the Region it was created in: the group this configuration names is the
+    /// one of that name in `region`, the Region of the cache that owns the configuration.
     /// `resolved` names the groups that WERE looked up, so a configuration stored after the
     /// lookup is left for the next pass rather than settled against an answer that was never
     /// asked about it. This is the one write a reporting operation may make: the settlement
@@ -152,8 +155,9 @@ impl LogDeliveryRecord {
     fn settle(
         &mut self,
         now: SystemTime,
-        resolved: &BTreeSet<String>,
-        groups_present: &BTreeSet<String>,
+        region: &str,
+        resolved: &BTreeSet<(String, String)>,
+        groups_present: &BTreeSet<(String, String)>,
     ) {
         if self.due.is_none_or(|due| now < due) {
             return;
@@ -166,11 +170,12 @@ impl LogDeliveryRecord {
             self.message = None;
             return;
         };
-        if !resolved.contains(&log_group) {
+        let key = (region.to_string(), log_group.clone());
+        if !resolved.contains(&key) {
             return;
         }
         self.due = None;
-        if groups_present.contains(&log_group) {
+        if groups_present.contains(&key) {
             self.status = LOG_DELIVERY_STATUS_ACTIVE.to_string();
             self.message = None;
         } else {
@@ -253,18 +258,18 @@ pub fn settle_log_delivery<Eng: ::std::marker::Send + ::std::marker::Sync + 'sta
     let Some(logs_state) = logs::service_state(engine) else {
         return;
     };
-    let groups_present: BTreeSet<String> = {
+    let groups_present: BTreeSet<(String, String)> = {
         let logs_store = logs_state.lock();
         wanted
             .iter()
-            .filter(|log_group| logs_store.log_groups.contains_key(*log_group))
+            .filter(|(region, log_group)| logs_store.has_log_group(region, log_group))
             .cloned()
             .collect()
     };
     let mut store = state.lock();
-    for configurations in every_configuration_list(&mut store) {
+    for (region, configurations) in every_configuration_list(&mut store) {
         for record in configurations {
-            record.settle(now, &wanted, &groups_present);
+            record.settle(now, region, &wanted, &groups_present);
         }
     }
 }
@@ -278,23 +283,26 @@ pub fn settle_log_delivery<Eng: ::std::marker::Send + ::std::marker::Sync + 'sta
 fn destinations_due(
     store: &ComAmazonawsElasticacheAmazonelasticachev9State,
     now: SystemTime,
-) -> BTreeSet<String> {
+) -> BTreeSet<(String, String)> {
     let mut wanted = BTreeSet::new();
     let clusters = store
         .cache_clusters
         .values()
-        .map(|cluster| &cluster.log_delivery_configurations);
+        .map(|cluster| (&cluster.region, &cluster.log_delivery_configurations));
     let groups = store.replication_groups.values().flat_map(|group| {
         [
-            &group.log_delivery_configurations,
-            &group.pending_modified_values.log_delivery_configurations,
+            (&group.region, &group.log_delivery_configurations),
+            (
+                &group.region,
+                &group.pending_modified_values.log_delivery_configurations,
+            ),
         ]
     });
-    for configurations in clusters.chain(groups) {
+    for (region, configurations) in clusters.chain(groups) {
         for record in configurations {
             if record.due.is_some_and(|due| now >= due) {
                 if let Some(log_group) = record.cloud_watch_log_group() {
-                    wanted.insert(log_group.to_string());
+                    wanted.insert((region.clone(), log_group.to_string()));
                 }
             }
         }
@@ -304,18 +312,24 @@ fn destinations_due(
 
 /// Every list of log-delivery configurations this store holds, so one settle pass reaches
 /// each of them: the configurations of a cache cluster, those of a replication group, and the
-/// ones a deferred change to a group is holding.
+/// ones a deferred change to a group is holding — each beside the Region of the cache that
+/// owns it, which is the Region the log group it names is resolved in.
 fn every_configuration_list(
     store: &mut ComAmazonawsElasticacheAmazonelasticachev9State,
-) -> impl Iterator<Item = &mut Vec<LogDeliveryRecord>> {
-    let clusters = store
-        .cache_clusters
-        .values_mut()
-        .map(|cluster| &mut cluster.log_delivery_configurations);
+) -> impl Iterator<Item = (&str, &mut Vec<LogDeliveryRecord>)> {
+    let clusters = store.cache_clusters.values_mut().map(|cluster| {
+        (
+            cluster.region.as_str(),
+            &mut cluster.log_delivery_configurations,
+        )
+    });
     let groups = store.replication_groups.values_mut().flat_map(|group| {
         [
-            &mut group.log_delivery_configurations,
-            &mut group.pending_modified_values.log_delivery_configurations,
+            (group.region.as_str(), &mut group.log_delivery_configurations),
+            (
+                group.region.as_str(),
+                &mut group.pending_modified_values.log_delivery_configurations,
+            ),
         ]
     });
     clusters.chain(groups)

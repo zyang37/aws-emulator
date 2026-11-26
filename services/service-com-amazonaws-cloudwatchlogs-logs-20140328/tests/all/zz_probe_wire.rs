@@ -40,8 +40,7 @@ fn place_creation(logs: &Logs, group: &str, creation_ms: i64) {
     let state = logs.engine().state::<State>();
     let mut store = state.lock();
     let held = store
-        .log_groups
-        .get_mut(group)
+        .log_group_mut(crate::harness::REGION, group)
         .unwrap_or_else(|| panic!("the log group {group} is stored"));
     held.creation_time_ms = creation_ms;
 }

@@ -105,8 +105,7 @@ pub fn spans_delivery_is_ungranted<Eng: Send + Sync + 'static>(engine: &Eng, reg
     // Read once each, since every resource spelling below is decided against the
     // same set.
     let documents: Vec<iam::PreparedDocument> = store
-        .log_groups
-        .get(SPANS_LOG_GROUP)
+        .log_group(region, SPANS_LOG_GROUP)
         .and_then(|group| group.resource_policy.as_ref())
         .map(|policy| policy.policy_document.as_str())
         .into_iter()

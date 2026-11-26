@@ -517,8 +517,7 @@ async fn listing_tags_changes_nothing_a_later_caller_sees() {
         .state::<ComAmazonawsCloudwatchlogsLogs20140328State>();
     let stored: Vec<(String, String)> = state
         .lock()
-        .log_groups
-        .get(group)
+        .log_group(crate::harness::REGION, group)
         .map(|record| {
             record
                 .tags

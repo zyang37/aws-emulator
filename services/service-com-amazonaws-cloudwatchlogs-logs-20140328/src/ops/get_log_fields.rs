@@ -774,8 +774,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation answers from the store.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             GetLogFieldsError::from(GetLogFieldsErrorModeled::ServiceUnavailableException(
@@ -801,7 +802,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             let mut selected: Vec<SelectedGroup> = Vec::new();
             let mut events_read = 0usize;
             let mut bytes_read = 0usize;
-            for group in store.log_groups.values() {
+            for group in store.log_groups_in(&region) {
                 let feeds_group = group.data_sources.iter().any(|source| {
                     source.name == input.data_source_name
                         && source.source_type.as_deref() == Some(input.data_source_type.as_str())

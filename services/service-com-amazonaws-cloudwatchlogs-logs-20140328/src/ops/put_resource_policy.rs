@@ -170,9 +170,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; the ARN this policy is attached to comes
-        // from the log group it names, not from the request's credential scope.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             PutResourcePolicyError::from(
@@ -241,8 +241,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 let group_name =
                     crate::state::log_group_name_from_identifier(resource_arn).to_string();
                 let Some((attached_arn, existing)) = store
-                    .log_groups
-                    .get(&group_name)
+                    .log_group(&region, &group_name)
                     .map(|group| (group.log_group_arn.clone(), group.resource_policy.clone()))
                 else {
                     return Err(PutResourcePolicyErrorModeled::ResourceNotFoundException(
@@ -312,7 +311,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     resource_arn: Some(attached_arn),
                     revision_id: Some(revision_id),
                 };
-                if let Some(group) = store.log_groups.get_mut(&group_name) {
+                if let Some(group) = store.log_group_mut(&region, &group_name) {
                     group.resource_policy = Some(record.clone());
                 }
                 record

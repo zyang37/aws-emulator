@@ -145,17 +145,14 @@ impl StoredVpcDns {
         // are what that group does to everything it takes IN, by whichever path a record
         // arrives, so a delivered record is stored exactly as an ingested one is.
         let data_identifiers = store
-            .log_groups
-            .get(log_group)
+            .log_group(region, log_group)
             .map(|group| store.data_protection_identifiers_for(group))
             .unwrap_or_default();
         let ingest_kms_key_id = store
-            .log_groups
-            .get(log_group)
+            .log_group(region, log_group)
             .and_then(|group| group.kms_key_id.clone());
         let transformer = store
-            .log_groups
-            .get(log_group)
+            .log_group(region, log_group)
             .map(|group| logs::active_transformer::pipeline(&store, group))
             .unwrap_or_default();
         let stored = logs::StoredEvent {
@@ -167,7 +164,7 @@ impl StoredVpcDns {
             ingestion_seq: store.take_ingestion_seq(),
             ingest_kms_key_id,
         };
-        let Some(group) = store.log_groups.get_mut(log_group) else {
+        let Some(group) = store.log_group_mut(region, log_group) else {
             ::tracing::warn!(
                 log_group = %log_group,
                 "the log group a query logging configuration delivers into is not held by \

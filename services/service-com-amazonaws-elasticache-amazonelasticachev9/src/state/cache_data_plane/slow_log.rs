@@ -401,22 +401,19 @@ pub fn deliver(
     // The data identifiers the data protection policies in force for the group name: such a
     // policy masks what is ingested into the group, by whichever path the records arrive.
     let data_identifiers = store
-        .log_groups
-        .get(&delivery.log_group)
+        .log_group(&delivery.region, &delivery.log_group)
         .map(|group| store.data_protection_identifiers_for(group))
         .unwrap_or_default();
     // The customer managed key the destination group is associated with, under which the
     // data it takes in is encrypted — by whichever path the records arrive.
     let ingest_kms_key_id = store
-        .log_groups
-        .get(&delivery.log_group)
+        .log_group(&delivery.region, &delivery.log_group)
         .and_then(|group| group.kms_key_id.clone());
     // The transformer in force for the destination group transforms what that group takes in
     // — by whichever path the records arrive — so a delivered record is stored with the
     // fields that pipeline produced from it, like any other ingested event.
     let transformer = store
-        .log_groups
-        .get(&delivery.log_group)
+        .log_group(&delivery.region, &delivery.log_group)
         .map(|group| logs::active_transformer::pipeline(&store, group))
         .unwrap_or_default();
     let stored = logs::StoredEvent {
@@ -428,7 +425,7 @@ pub fn deliver(
         ingestion_seq: store.take_ingestion_seq(),
         ingest_kms_key_id,
     };
-    let Some(group) = store.log_groups.get_mut(&delivery.log_group) else {
+    let Some(group) = store.log_group_mut(&delivery.region, &delivery.log_group) else {
         // The configuration names a group the ACCOUNT owns; nothing here creates one, so a
         // group that is not there is a destination nothing reaches.
         ::tracing::warn!(

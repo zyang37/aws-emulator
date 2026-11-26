@@ -50,13 +50,14 @@ pub fn account_holds_query_log_destination<Eng: Send + Sync + 'static>(
         // "arn:aws:logs:<region>:<account>:log-group:<name>[:*]": the trailing
         // log-stream wildcard names every stream of the group rather than part
         // of the group's identity ([`canonical_query_log_destination`]), so the
-        // group is what is resolved.
+        // group is what is resolved — in the Region the ARN names, since a log
+        // group belongs to the Region it was created in.
         "logs" => {
             let group = resource
                 .strip_prefix("log-group:")
                 .map(|group| group.strip_suffix(":*").unwrap_or(group))
                 .unwrap_or_default();
-            !group.is_empty() && account_holds_log_group(engine, group)
+            !group.is_empty() && account_holds_log_group(engine, region, group)
         }
         // "arn:aws:kinesis:<region>:<account>:stream/<name>", held by the
         // Region's own endpoint: a Kinesis stream name "is scoped to the Amazon
@@ -115,14 +116,18 @@ fn account_holds_bucket<Eng: Send + Sync + 'static>(engine: &Eng, bucket: &str) 
 }
 
 /// Whether the account's own CloudWatch Logs inventory holds the log group
-/// `group`.
-fn account_holds_log_group<Eng: Send + Sync + 'static>(engine: &Eng, group: &str) -> bool {
+/// `group` in `region`.
+fn account_holds_log_group<Eng: Send + Sync + 'static>(
+    engine: &Eng,
+    region: &str,
+    group: &str,
+) -> bool {
     let Some(state) =
         ::service_com_amazonaws_cloudwatchlogs_logs_20140328::state::service_state(engine)
     else {
         return true;
     };
-    let held = state.lock().log_groups.contains_key(group);
+    let held = state.lock().has_log_group(region, group);
     held
 }
 

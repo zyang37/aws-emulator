@@ -205,9 +205,10 @@ pub(crate) fn admits_delivery(
     arn: &str,
     name: &str,
 ) -> bool {
+    // The group lives in the Region its ARN names, so it is resolved there.
+    let region = cloudwatch_logs::arn_region(arn).unwrap_or_default();
     let Some(group) = logs
-        .log_groups
-        .get(name)
+        .log_group(region, name)
         .filter(|group| group.log_group_arn == arn)
     else {
         return false;
@@ -256,8 +257,7 @@ pub(crate) fn destinations_exist<'a, Eng: Send + Sync + 'static>(
     };
     let logs = store.lock();
     destinations.iter().all(|(arn, name)| {
-        logs.log_groups
-            .get(*name)
+        logs.log_group(cloudwatch_logs::arn_region(arn).unwrap_or_default(), name)
             .is_some_and(|group| group.log_group_arn == *arn)
     })
 }
@@ -298,8 +298,7 @@ pub fn log_publishing_destination_refusal<'a, Eng: Send + Sync + 'static>(
         // partition or another Region names a group this account does not hold here,
         // whatever a group of that name is called locally.
         if logs
-            .log_groups
-            .get(*name)
+            .log_group(cloudwatch_logs::arn_region(arn).unwrap_or_default(), name)
             .is_none_or(|group| group.log_group_arn != *arn)
         {
             return Some(nonexistent_destination());

@@ -120,6 +120,10 @@ pub struct Update {
 /// ingested since its last update.
 #[derive(Debug)]
 pub struct SessionRecord {
+    /// The Region the session was started in: a log group belongs to one Region, so the
+    /// groups this session tails are that Region's, and an ingestion into a same-named group
+    /// of another Region is not one of them.
+    region: String,
     /// The log groups this session tails: the group's NAME, which is what an ingestion names
     /// it by, mapped to the identifier the request spelled it as. A request that names one
     /// group twice (by name and by ARN) keeps the first spelling, since one event is
@@ -151,12 +155,14 @@ impl SessionRecord {
     /// the request's own stream selection and filter pattern, buffering nothing yet.
     #[must_use]
     pub fn new(
+        region: String,
         groups: BTreeMap<String, String>,
         log_stream_names: Option<Vec<String>>,
         log_stream_name_prefixes: Option<Vec<String>>,
         pattern: FilterPattern,
     ) -> Self {
         Self {
+            region,
             groups,
             log_stream_names,
             log_stream_name_prefixes,
@@ -167,10 +173,19 @@ impl SessionRecord {
         }
     }
 
-    /// The identifier this session would deliver an event of `log_group_name` /
+    /// The identifier this session would deliver an event of `region`'s `log_group_name` /
     /// `log_stream_name` carrying `message` under, or `None` when its selection admits no
     /// such event.
-    fn admits(&self, log_group_name: &str, log_stream_name: &str, message: &str) -> Option<&str> {
+    fn admits(
+        &self,
+        region: &str,
+        log_group_name: &str,
+        log_stream_name: &str,
+        message: &str,
+    ) -> Option<&str> {
+        if self.region != region {
+            return None;
+        }
         let identifier = self.groups.get(log_group_name)?;
         if !self.covers_stream(log_stream_name) {
             return None;
@@ -233,14 +248,16 @@ impl SessionRecord {
     }
 }
 
-/// Offer the events a `PutLogEvents` is storing on `log_group_name` / `log_stream_name` to
-/// every OPEN session, so each one buffers the ones its own selection admits.
+/// Offer the events a `PutLogEvents` is storing on `region`'s `log_group_name` /
+/// `log_stream_name` to every OPEN session, so each one buffers the ones its own selection
+/// admits.
 ///
 /// Called under the store's own guard, from the ingestion itself: the sessions an event
 /// reaches are the ones that were open when it was ingested, and an event ingested before a
 /// session opened reaches it through nothing.
 pub fn publish(
     store: &mut ComAmazonawsCloudwatchlogsLogs20140328State,
+    region: &str,
     log_group_name: &str,
     log_stream_name: &str,
     events: &[StoredEvent],
@@ -250,7 +267,8 @@ pub fn publish(
     }
     for session in store.live_tail_sessions.values_mut() {
         for event in events {
-            let Some(identifier) = session.admits(log_group_name, log_stream_name, &event.message)
+            let Some(identifier) =
+                session.admits(region, log_group_name, log_stream_name, &event.message)
             else {
                 continue;
             };
@@ -340,6 +358,7 @@ mod tests {
         let mut groups = BTreeMap::new();
         groups.insert("group".to_string(), "group".to_string());
         SessionRecord::new(
+            "us-east-1".to_string(),
             groups,
             None,
             None,
@@ -478,35 +497,39 @@ mod tests {
         let mut groups = BTreeMap::new();
         groups.insert("group".to_string(), "arn-of-group".to_string());
         let named = SessionRecord::new(
+            "us-east-1".to_string(),
             groups.clone(),
             Some(vec!["app-one".to_string()]),
             None,
             super::FilterPattern::parse("ERROR").expect("a term pattern parses"),
         );
-        // Rows: the group, stream and message of one ingestion, and the identifier the
-        // session would deliver it under.
+        // Rows: the Region, group, stream and message of one ingestion, and the identifier
+        // the session would deliver it under. A same-named group of another Region is a
+        // different group.
         let rows = [
-            ("group", "app-one", "ERROR disk full", Some("arn-of-group")),
-            ("group", "app-one", "INFO disk fine", None),
-            ("group", "app-two", "ERROR disk full", None),
-            ("other", "app-one", "ERROR disk full", None),
+            ("us-east-1", "group", "app-one", "ERROR disk full", Some("arn-of-group")),
+            ("us-east-1", "group", "app-one", "INFO disk fine", None),
+            ("us-east-1", "group", "app-two", "ERROR disk full", None),
+            ("us-east-1", "other", "app-one", "ERROR disk full", None),
+            ("us-west-2", "group", "app-one", "ERROR disk full", None),
         ];
-        for (group, stream, message, expected) in rows {
-            let actual = named.admits(group, stream, message);
+        for (region, group, stream, message, expected) in rows {
+            let actual = named.admits(region, group, stream, message);
             assert_eq!(
                 actual, expected,
-                "case {group}/{stream}/{message:?}: expected {expected:?}, got {actual:?}"
+                "case {region}/{group}/{stream}/{message:?}: expected {expected:?}, got {actual:?}"
             );
         }
 
         let prefixed = SessionRecord::new(
+            "us-east-1".to_string(),
             groups,
             None,
             Some(vec!["app-".to_string()]),
             super::FilterPattern::parse("").expect("the empty pattern parses"),
         );
         for (stream, expected) in [("app-two", Some("arn-of-group")), ("sys-one", None)] {
-            let actual = prefixed.admits("group", stream, "anything");
+            let actual = prefixed.admits("us-east-1", "group", stream, "anything");
             assert_eq!(
                 actual, expected,
                 "case prefix/{stream}: expected {expected:?}, got {actual:?}"

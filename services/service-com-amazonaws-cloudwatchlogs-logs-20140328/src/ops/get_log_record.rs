@@ -231,11 +231,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata: the record is named by the pointer and by
-        // nothing about the request. `unmask` reveals nothing further here: this read reports
-        // the event's message as it was ingested, a data protection policy's masked rendering
-        // being applied on the two reads that report it (`crate::state::data_protection`).
-        let _ = (ctx, input.unmask);
+        // The record is named by the pointer, resolved among the log groups of the Region the
+        // request is addressed to (a log group belongs to the Region it was created in).
+        // `unmask` reveals nothing further here: this read reports the event's message as it
+        // was ingested, a data protection policy's masked rendering being applied on the two
+        // reads that report it (`crate::state::data_protection`).
+        let region = crate::state::request_region(ctx.parts());
+        let _ = input.unmask;
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             GetLogRecordError::from(GetLogRecordErrorModeled::ServiceUnavailableException(
@@ -260,7 +262,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // log record") — so a pointer whose log group, log stream or event the store no longer
         // holds is still retrieved from the result set that produced it, and only a pointer no
         // result set holds names the missing resource it addressed.
-        let record = match crate::state::insights::pointed_record(&store, &pointer) {
+        let record = match crate::state::insights::pointed_record(&store, &region, &pointer) {
             Ok(record) => record,
             Err(miss) => crate::state::insights::result_set_record(
                 &store,

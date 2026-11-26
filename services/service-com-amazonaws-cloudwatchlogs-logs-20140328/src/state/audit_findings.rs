@@ -175,14 +175,13 @@ pub fn deliver(
     }
     let stream_name = findings_stream_name(source_group_name);
     for destination in destinations {
-        if !store.log_groups.contains_key(destination) {
+        if !store.has_log_group(region, destination) {
             continue;
         }
         // A finding is written INTO the destination group, so it is encrypted under the key
         // that group is associated with — the destination's own, never the audited group's.
         let destination_kms_key_id = store
-            .log_groups
-            .get(destination)
+            .log_group(region, destination)
             .and_then(|group| group.kms_key_id.clone());
         // The sequence numbers come from the store's one monotonic counter, so a finding is
         // ordered against every other event the store holds; they are taken before the
@@ -192,8 +191,7 @@ pub fn deliver(
         // force for THAT group transforms it as it is stored, exactly as it transforms
         // anything else ingested there ([`super::active_transformer`]).
         let pipeline = store
-            .log_groups
-            .get(destination)
+            .log_group(region, destination)
             .map(|group| super::active_transformer::pipeline(store, group))
             .unwrap_or_default();
         let events: Vec<super::StoredEvent> = findings
@@ -208,7 +206,7 @@ pub fn deliver(
                 ingest_kms_key_id: destination_kms_key_id.clone(),
             })
             .collect();
-        let Some(group) = store.log_groups.get_mut(destination) else {
+        let Some(group) = store.log_group_mut(region, destination) else {
             continue;
         };
         let stream = group

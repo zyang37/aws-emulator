@@ -741,6 +741,7 @@ async fn a_finished_query_has_no_results_to_write() {
         let now_secs = now / MILLIS_PER_SECOND;
         let mut record = QueryRecord::new(
             &query_id,
+            crate::harness::REGION,
             DEFAULT_QUERY_LANGUAGE,
             "fields @timestamp, @message",
             Vec::new(),

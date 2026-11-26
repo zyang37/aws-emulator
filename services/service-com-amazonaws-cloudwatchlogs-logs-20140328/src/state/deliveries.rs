@@ -678,8 +678,11 @@ impl super::ComAmazonawsCloudwatchlogsLogs20140328State {
         if !is_log_group_arn(destination_arn) {
             return;
         }
+        // The group the ARN names lives in the Region its own ARN carries; an ARN that names
+        // none is resolved in the Region the delivery is being wired in.
+        let group_region = arn_region(destination_arn).unwrap_or(region).to_string();
         let group_name = log_group_name_from_identifier(destination_arn).to_string();
-        let Some(group) = self.log_groups.get_mut(&group_name) else {
+        let Some(group) = self.log_group_mut(&group_region, &group_name) else {
             return;
         };
         if group.streams.contains_key(DELIVERY_VALIDATION_LOG_STREAM) {
@@ -692,7 +695,7 @@ impl super::ComAmazonawsCloudwatchlogsLogs20140328State {
         group.streams.insert(
             DELIVERY_VALIDATION_LOG_STREAM.to_string(),
             LogStreamRecord::new(
-                region,
+                &group_region,
                 &group_name,
                 DELIVERY_VALIDATION_LOG_STREAM,
                 now_ms(),

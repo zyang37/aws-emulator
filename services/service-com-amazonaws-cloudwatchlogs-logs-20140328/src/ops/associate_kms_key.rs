@@ -261,7 +261,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             crate::state::KmsKeyTarget::LogGroup(name) => {
                 // A target this account does not hold is the more specific client error, and
                 // it is judged under its own guard so none is held across the call below.
-                if !state.lock().log_groups.contains_key(name) {
+                if !state.lock().has_log_group(&region, name) {
                     return Err(AssociateKmsKeyErrorModeled::ResourceNotFoundException(
                         ResourceNotFoundException {
                             message: Some(crate::state::resource_not_found_message("log group")),
@@ -328,7 +328,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // log group overrides any existing associations between the log group and a
             // KMS key."
             crate::state::KmsKeyTarget::LogGroup(name) => {
-                let Some(group) = store.log_groups.get_mut(&name) else {
+                let Some(group) = store.log_group_mut(&region, &name) else {
                     return Err(AssociateKmsKeyErrorModeled::ResourceNotFoundException(
                         ResourceNotFoundException {
                             message: Some(crate::state::resource_not_found_message("log group")),

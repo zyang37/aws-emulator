@@ -179,7 +179,7 @@ pub fn publish<Eng: Send + Sync + 'static>(engine: &Eng, region: &str, lines: Ve
     let mut store = state.lock();
     let ingested_at = logs::now_ms();
     for ((log_group, log_stream), events) in batches {
-        if !store.log_groups.contains_key(&log_group)
+        if !store.has_log_group(region, &log_group)
             && store.log_groups.len() >= logs::MAX_LOG_GROUPS
         {
             ::tracing::warn!(
@@ -193,22 +193,19 @@ pub fn publish<Eng: Send + Sync + 'static>(engine: &Eng, region: &str, lines: Ve
         // a policy masks what is ingested into the group, by whichever path the events
         // arrive.
         let data_identifiers = store
-            .log_groups
-            .get(&log_group)
+            .log_group(region, &log_group)
             .map(|group| store.data_protection_identifiers_for(group))
             .unwrap_or_default();
         // The customer managed key the destination group is associated with, under which the
         // data it takes in is encrypted — by whichever path the events arrive.
         let ingest_kms_key_id = store
-            .log_groups
-            .get(&log_group)
+            .log_group(region, &log_group)
             .and_then(|group| group.kms_key_id.clone());
         // The transformer in force for the destination group transforms what that group takes
         // in — by whichever path the events arrive — so an exported event is stored with the
         // fields that pipeline produced from it, like any other ingested event.
         let transformer = store
-            .log_groups
-            .get(&log_group)
+            .log_group(region, &log_group)
             .map(|group| logs::active_transformer::pipeline(&store, group))
             .unwrap_or_default();
         let events: Vec<logs::StoredEvent> = events
@@ -225,7 +222,7 @@ pub fn publish<Eng: Send + Sync + 'static>(engine: &Eng, region: &str, lines: Ve
             .collect();
         let group = store
             .log_groups
-            .entry(log_group.clone())
+            .entry(logs::RegionalKey::new(region, &log_group))
             .or_insert_with(|| logs::LogGroupRecord::new(region, &log_group, ingested_at));
         // A stream is opened per run and per task instance, so how many of them one group
         // holds grows with the runs a caller starts: it is admitted against the same

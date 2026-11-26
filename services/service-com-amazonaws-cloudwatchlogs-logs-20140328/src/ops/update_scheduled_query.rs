@@ -285,6 +285,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // names.
             if let Some(message) = crate::state::unheld_log_group_refusal(
                 &store,
+                &region,
                 input.log_group_identifiers.as_deref().unwrap_or_default(),
             ) {
                 return Err(
