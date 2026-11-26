@@ -67,6 +67,7 @@ pub enum Unresolved {
 /// report an outcome nothing established.
 pub fn move_alias<Eng: Send + Sync + 'static>(
     engine: &Eng,
+    region: &str,
     function_name: &str,
     alias_name: &str,
     move_to: &AliasMove,
@@ -79,7 +80,11 @@ pub fn move_alias<Eng: Send + Sync + 'static>(
     let reference =
         lambda::state::parse_function_reference(function_name).ok_or(Unresolved::Function)?;
     let mut store = store.lock();
-    let Some(record) = store.functions.get_mut(&reference.name) else {
+    // A Lambda function is regional: the one a deployment shifts is the function of
+    // the Region the deployment was created in, unless the AppSpec named it by a full
+    // ARN, which carries its own Region.
+    let function_region = reference.region.as_deref().unwrap_or(region);
+    let Some(record) = store.function_mut(function_region, &reference.name) else {
         return Err(Unresolved::Function);
     };
     // The transitions Lambda's own clock already owed that function, so the

@@ -155,6 +155,8 @@ pub enum TrafficShiftProgress {
 struct Claim {
     /// The deployment the increment belongs to.
     deployment_id: String,
+    /// The Region that deployment was created in: where its function lives.
+    region: String,
     /// The function whose alias moves, which is what a refusal names.
     function_name: String,
     /// The alias that moves.
@@ -203,6 +205,7 @@ pub fn apply_due_shifts<Eng: Send + Sync + 'static>(engine: &Eng, now: i64) {
     for restore in &restores {
         let _ = super::lambda_alias::move_alias(
             engine,
+            &restore.region,
             &restore.function_name,
             &restore.alias_name,
             &restore.alias_move,
@@ -218,6 +221,7 @@ pub fn apply_due_shifts<Eng: Send + Sync + 'static>(engine: &Eng, now: i64) {
         .map(|claim| {
             let moved = super::lambda_alias::move_alias(
                 engine,
+                &claim.region,
                 &claim.function_name,
                 &claim.alias_name,
                 &claim.alias_move,
@@ -256,6 +260,8 @@ fn record_applied(state: &mut ComAmazonawsCodedeployCodedeploy20141006State, cla
 /// What one alias RESTORATION puts back, and where.
 #[derive(Debug, Clone)]
 struct Restore {
+    /// The Region the rolled-back deployment was created in: where its function lives.
+    region: String,
     /// The function whose alias goes back.
     function_name: String,
     /// The alias that goes back.
@@ -289,6 +295,7 @@ fn claim_due_restorations(
         deployment.awaits_alias_restore = false;
         if let Some(declared) = deployment.lambda_traffic_shift.as_ref() {
             claimed.push(Restore {
+                region: deployment.region.clone(),
                 function_name: declared.function_name.clone(),
                 alias_name: declared.alias_name.clone(),
                 alias_move: AliasMove {
@@ -351,6 +358,7 @@ fn due_claim(deployment_id: &str, deployment: &Deployment, now_ms: i64) -> Optio
     let (index, increment) = traffic_shift::due_increment(deployment, now_ms)?;
     Some(Claim {
         deployment_id: deployment_id.to_string(),
+        region: deployment.region.clone(),
         function_name: declared.function_name.clone(),
         alias_name: declared.alias_name.clone(),
         alias_move: increment.alias_move(declared),
