@@ -227,6 +227,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // locked, so only one store is ever held at a time.
             if crate::state::refresh_alarms::a_monitor_is_in_alarm(
                 &*self.engine,
+                &crate::state::request_region(ctx.parts()),
                 preferences.alarm_specification.as_ref(),
             ) {
                 return Err(crate::scaffolded::Scaffolded::validation_error(

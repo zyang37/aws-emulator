@@ -37,8 +37,9 @@ pub const SCHEDULE_TYPE_AWS_MANAGED: &str = "AWS_MANAGED";
 /// A `ScheduledQueryIdentifier` is "The ARN or name of the scheduled query": the managed query
 /// carries the name of the alarm it belongs to and the ARN built from that name, so both forms
 /// resolve through [`scheduled_query_name_from_identifier`], exactly as they do for a query a
-/// caller created. `region` is the one the reading request was signed for, used only for an
-/// alarm whose configuration names no ARN of its own.
+/// caller created. `region` is the one the reading request was signed for: the Region whose log
+/// alarms are searched, and the one the ARN of an alarm whose configuration names none is built
+/// in.
 pub fn service_managed_scheduled_query<Eng: Send + Sync + 'static>(
     engine: &Eng,
     identifier: &str,
@@ -46,9 +47,12 @@ pub fn service_managed_scheduled_query<Eng: Send + Sync + 'static>(
 ) -> Option<ScheduledQueryRecord> {
     let state = cloudwatch::state::service_state(engine)?;
     let store = state.lock();
-    let stored = store
-        .log_alarms
-        .get(scheduled_query_name_from_identifier(identifier))?;
+    // A log alarm — and the managed query it owns — is a resource of ONE Region, so the query
+    // is looked up among the alarms of the Region the reading request was signed for.
+    let stored = store.log_alarms.get(&cloudwatch::state::alarm_key(
+        region,
+        scheduled_query_name_from_identifier(identifier),
+    ))?;
     derived(stored, region)
 }
 
@@ -62,9 +66,8 @@ pub fn service_managed_scheduled_query<Eng: Send + Sync + 'static>(
 /// than left in the store's own iteration order: an enumeration a client pages through must not
 /// depend on it.
 ///
-/// Empty when the alarm store is not mounted at all. `region` is used only for an alarm whose
-/// configuration names no ARN of its own, exactly as in
-/// [`service_managed_scheduled_query`].
+/// Empty when the alarm store is not mounted at all. `region` is the Region whose log alarms are
+/// enumerated, exactly as in [`service_managed_scheduled_query`].
 pub fn service_managed_scheduled_queries<Eng: Send + Sync + 'static>(
     engine: &Eng,
     region: &str,
@@ -73,10 +76,13 @@ pub fn service_managed_scheduled_queries<Eng: Send + Sync + 'static>(
         return Vec::new();
     };
     let store = state.lock();
+    // Only the log alarms of the Region the reading request was signed for own a query of
+    // that Region.
     let mut queries: Vec<ScheduledQueryRecord> = store
         .log_alarms
-        .values()
-        .filter_map(|stored| derived(stored, region))
+        .iter()
+        .filter(|(key, _)| key.region == region)
+        .filter_map(|(_, stored)| derived(stored, region))
         .collect();
     queries.sort_by(|left, right| left.name.cmp(&right.name));
     queries

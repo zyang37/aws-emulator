@@ -76,7 +76,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         let ordered = alarm_evaluation::due_order(
             self.composite_alarms
                 .iter()
-                .map(|(name, stored)| (name.as_str(), stored.evaluation_due_secs)),
+                .map(|(key, stored)| (key, stored.evaluation_due_secs)),
         );
         let mut changed = false;
         for name in ordered {
@@ -94,7 +94,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     }
 
     /// Whether the composite alarm `name` has an evaluation the clock has already made due.
-    pub(super) fn composite_alarm_evaluation_due(&self, name: &str, now_secs: f64) -> bool {
+    pub(super) fn composite_alarm_evaluation_due(&self, name: &AlarmKey, now_secs: f64) -> bool {
         self.composite_alarms
             .get(name)
             .is_some_and(|stored| now_secs >= stored.evaluation_due_secs)
@@ -104,9 +104,12 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     ///
     /// The alarm's rule nodes are charged to `budget`, and an alarm whose evaluation the
     /// remaining budget cannot pay for is left for a later call.
+    ///
+    /// The rule reads the alarms of the composite alarm's OWN Region: a reference names an
+    /// alarm of the Region `name` names, never another Region's alarm of that name.
     pub(super) fn evaluate_composite_alarm(
         &mut self,
-        name: &str,
+        name: &AlarmKey,
         now_secs: f64,
         budget: &mut usize,
     ) -> bool {
@@ -133,7 +136,8 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         let reported_suppression = stored.alarm.actions_suppressed_by.clone();
         let suppressed_until = stored.actions_suppressed_until_secs;
         let withheld = stored.actions_withheld;
-        let child_states = self.child_alarm_states(&stored.child_names);
+        let region = name.region.as_str();
+        let child_states = self.child_alarm_states(region, &stored.child_names);
         // The pairs the forced-state snapshot is compared against: a state a caller forced
         // stands until a CHILD's state changes, which is what this comparison detects.
         let children: Vec<(String, Option<String>)> = child_states
@@ -143,7 +147,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         // "It returns to its actual state only once any of its children alarms change state."
         // (`SetAlarmState`) — until then the state a caller forced stands.
         let forced_stands = forced.is_some_and(|snapshot| snapshot == children);
-        let evaluated = rule.evaluate(&|reference| self.alarm_state_value(reference));
+        let evaluated = rule.evaluate(&|reference| self.alarm_state_value(region, reference));
         let state = if evaluated {
             ALARM_STATE_ALARM
         } else {
@@ -164,7 +168,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         // it is derived here rather than stored by the writer.
         let suppressor_state = suppressor
             .as_deref()
-            .and_then(|suppressor| self.alarm_state_value(suppressor));
+            .and_then(|suppressor| self.alarm_state_value(region, suppressor));
         let suppressed = composite_suppression::suppression(
             &composite_suppression::SuppressorStanding {
                 suppressor: suppressor.as_deref(),
@@ -279,7 +283,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
             now_secs,
         );
         let item = AlarmHistoryItem {
-            alarm_name: Some(name.to_string()),
+            alarm_name: Some(name.name.clone()),
             alarm_contributor_id: None,
             alarm_type: Some(ALARM_TYPE_COMPOSITE.to_string()),
             timestamp: Some(to_timestamp(now_secs)),
@@ -301,7 +305,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         // were performed ([`composite_suppression::suppressed_actions_history_item`]).
         if let Some((reason, actions)) = suppressed_actions {
             let item = composite_suppression::suppressed_actions_history_item(
-                name, reason, state, &actions, now_secs,
+                &name.name, reason, state, &actions, now_secs,
             );
             self.record_history(name, now_secs, item);
         }

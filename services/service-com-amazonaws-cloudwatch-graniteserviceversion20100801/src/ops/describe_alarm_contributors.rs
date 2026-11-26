@@ -180,10 +180,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         crate::state::alarm_actions::settle_alarms(&*self.engine, ctx).await;
 
         let store = state.lock();
+        // The alarm named is the one of the Region this request was signed for
+        // ([`crate::state::AlarmKey`]).
+        let region = crate::state::request_region(ctx.parts());
+        let key = crate::state::alarm_key(&region, &input.alarm_name);
         // Which alarm the name answers to is the first question, and whether that alarm has
         // contributors at all is the second: the two refusals are different classes, so they are
         // judged in that order and never collapsed into one.
-        if store.alarm_kind(&input.alarm_name).is_none() {
+        if store.alarm_kind(&key).is_none() {
             // The recorded refusal of a name no alarm of this account and Region answers to: one
             // sentence carrying the name the request asked for, which is what a client repairs
             // the request from, and neither of the shape's other members.
@@ -203,7 +207,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // for its TYPE rather than reported as having none.
         let Some(stored) = store
             .alarms
-            .get(&input.alarm_name)
+            .get(&key)
             .filter(|stored| multi_time_series(&stored.alarm))
         else {
             return Err(DescribeAlarmContributorsError::validation_error(

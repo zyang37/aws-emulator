@@ -61,8 +61,12 @@ pub fn monitored_alarms(specification: Option<&AlarmSpecification>) -> Vec<Strin
 /// monitor, and an engine carrying no CloudWatch store, read as nothing sounding: there is
 /// no monitor for either to have gated on.
 #[must_use]
+///
+/// A monitor is named by its alarm's name, which is resolved in `region` — the Region of the
+/// group the refresh runs on — so another Region's alarm of the same name never gates it.
 pub fn sounding_monitors<Eng: Send + Sync + 'static>(
     engine: &Eng,
+    region: &str,
     specification: Option<&AlarmSpecification>,
 ) -> Vec<String> {
     let monitored = monitored_alarms(specification);
@@ -76,7 +80,7 @@ pub fn sounding_monitors<Eng: Send + Sync + 'static>(
     monitored
         .into_iter()
         .filter(|name| {
-            store.alarm_state_value(name).as_deref()
+            store.referenced_alarm_state_value(region, name).as_deref()
                 == Some(cloudwatch::state::ALARM_STATE_ALARM)
         })
         .collect()
@@ -87,7 +91,8 @@ pub fn sounding_monitors<Eng: Send + Sync + 'static>(
 #[must_use]
 pub fn a_monitor_is_in_alarm<Eng: Send + Sync + 'static>(
     engine: &Eng,
+    region: &str,
     specification: Option<&AlarmSpecification>,
 ) -> bool {
-    !sounding_monitors(engine, specification).is_empty()
+    !sounding_monitors(engine, region, specification).is_empty()
 }

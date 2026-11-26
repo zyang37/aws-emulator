@@ -277,7 +277,11 @@ pub fn alarms_in_alarm_state<Eng: Send + Sync + 'static>(
     watched
         .into_iter()
         .filter(|identifier| {
-            store.alarm_state_value(identifier).as_deref()
+            // A control condition names its alarm by ARN ("The Amazon Resource Name (ARN) for
+            // an alarm"), which carries the Region the alarm lives in; the alarm is read there.
+            store
+                .referenced_alarm_state_value(cloudwatch::state::DEFAULT_REGION, identifier)
+                .as_deref()
                 == Some(cloudwatch::state::ALARM_STATE_ALARM)
         })
         .map(str::to_string)

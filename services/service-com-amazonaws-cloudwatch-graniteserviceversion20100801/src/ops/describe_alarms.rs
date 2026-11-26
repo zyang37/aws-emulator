@@ -269,6 +269,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // not, and a client that polls for an alarm's state looks for what their actions
         // deliver on the target rather than here, so the clock is left running for them.
         crate::state::alarm_actions::drive_alarm_clock(&self.engine, ctx);
+        // An alarm is a resource of ONE Region ([`crate::state::AlarmKey`]): this read reports
+        // the alarms of the Region it was signed for and resolves every name it is given there,
+        // so another Region's alarms — of the same name or not — are never listed by it.
+        let region = crate::state::request_region(ctx.parts());
+        let key_of = |name: &str| crate::state::alarm_key(&region, name);
         let store = state.lock();
 
         // The relationship paths themselves: the exclusivity above has already refused a
@@ -280,10 +285,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // references it.
             let of_children = input.children_of_alarm_name.is_some();
             let mut related = match input.children_of_alarm_name.as_deref() {
-                Some(alarm_name) => store.composite_alarm_children(alarm_name),
-                None => store.composite_alarm_parents(
+                Some(alarm_name) => store.composite_alarm_children(&key_of(alarm_name)),
+                None => store.composite_alarm_parents(&key_of(
                     input.parents_of_alarm_name.as_deref().unwrap_or_default(),
-                ),
+                )),
             };
             // The alarm NAME is the identity and therefore the paging order and the cursor on
             // this path too, cut and resumed by the one rule every page of this service's alarm
@@ -307,7 +312,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // alarm's StateValue most recently changed"), so a client can age the state it
                 // is told. The parents path reports no state at all, so it reports none of the
                 // three.
-                if let Some(stored) = store.alarms.get(name) {
+                let key = key_of(crate::state::alarm_rule_reference_name(name));
+                if let Some(stored) = store.alarms.get(&key) {
                     metric_alarms.push(ReportedMetricAlarm {
                         alarm: MetricAlarm {
                             alarm_name: stored.alarm.alarm_name.clone(),
@@ -328,7 +334,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                         // alarms, perform another DescribeAlarms operation".
                         creation_id: None,
                     });
-                } else if let Some(stored) = store.composite_alarms.get(name) {
+                } else if let Some(stored) = store.composite_alarms.get(&key) {
                     composite_alarms.push(CompositeAlarm {
                         alarm_name: stored.alarm.alarm_name.clone(),
                         alarm_arn: stored.alarm.alarm_arn.clone(),
@@ -375,7 +381,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 store
                     .alarms
                     .iter()
-                    .map(|(name, stored)| (name, Reported::Metric(stored))),
+                    .filter(|(key, _)| key.region == region)
+                    .map(|(key, stored)| (&key.name, Reported::Metric(stored))),
             );
         }
         if wants(crate::state::ALARM_TYPE_COMPOSITE) {
@@ -383,7 +390,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 store
                     .composite_alarms
                     .iter()
-                    .map(|(name, stored)| (name, Reported::Composite(&stored.alarm))),
+                    .filter(|(key, _)| key.region == region)
+                    .map(|(key, stored)| (&key.name, Reported::Composite(&stored.alarm))),
             );
         }
         if wants(crate::state::ALARM_TYPE_LOG) {
@@ -391,7 +399,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 store
                     .log_alarms
                     .iter()
-                    .map(|(name, stored)| (name, Reported::Log(&stored.alarm))),
+                    .filter(|(key, _)| key.region == region)
+                    .map(|(key, stored)| (&key.name, Reported::Log(&stored.alarm))),
             );
         }
         matching.retain(|(name, alarm)| {

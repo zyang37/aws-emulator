@@ -184,11 +184,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
 
         let now = crate::state::now_secs();
+        // An alarm lives in ONE Region ([`crate::state::AlarmKey`]): the names are resolved in
+        // the Region this request was signed for, so another Region's alarm of the same name is
+        // never deleted by it.
+        let region = crate::state::request_region(ctx.parts());
         // The store's lock is held for the deletion only, and released before the alarms are
         // settled below.
         let deleted = {
             let mut store = state.lock();
-            delete_named_alarms(&mut store, &input, now)
+            delete_named_alarms(&mut store, &input, &region, now)
         };
         // A deleted alarm is an input every composite alarm whose rule references it loses,
         // so the notifications those re-evaluations owe go out here — whether or not some
@@ -225,15 +229,17 @@ fn multiple_composite_alarms_refusal(composites: usize) -> String {
 fn delete_named_alarms(
     store: &mut crate::state::ComAmazonawsCloudwatchGraniteserviceversion20100801State,
     input: &DeleteAlarmsInput,
+    region: &str,
     now: f64,
 ) -> Result<(), DeleteAlarmsError> {
+    let key_of = |name: &str| crate::state::alarm_key(region, name);
     // "You can delete up to 100 alarms in one operation. However, this total can include
     // no more than one composite alarm." — checked before anything is removed, so a
     // refused request leaves the store exactly as it was.
     let mut composites: Vec<&String> = input
         .alarm_names
         .iter()
-        .filter(|name| store.composite_alarms.contains_key(name.as_str()))
+        .filter(|name| store.composite_alarms.contains_key(&key_of(name)))
         .collect();
     composites.sort_unstable();
     composites.dedup();
@@ -250,7 +256,7 @@ fn delete_named_alarms(
     named.dedup();
     let log_alarms = named
         .iter()
-        .filter(|name| store.log_alarms.contains_key(name.as_str()))
+        .filter(|name| store.log_alarms.contains_key(&key_of(name)))
         .count();
     if log_alarms > 0 && named.len() > 1 {
         return Err(crate::scaffolded::Scaffolded::validation_error(format!(
@@ -276,10 +282,11 @@ fn delete_named_alarms(
     for name in &named {
         // A name this store holds no alarm for removes nothing, so no reference to it can
         // come to dangle through this call.
-        if store.alarm_kind(name).is_none() {
+        let key = key_of(name);
+        if store.alarm_kind(&key).is_none() {
             continue;
         }
-        if !store.composite_alarm_referrers(name).is_empty() {
+        if !store.composite_alarm_referrers(&key).is_empty() {
             return Err(crate::scaffolded::Scaffolded::validation_error(format!(
                 "Cannot delete {name} as there are composite alarm(s) depending on it."
             )));
@@ -303,9 +310,10 @@ fn delete_named_alarms(
         // deleted and the state the alarm was in when it went
         // ([`crate::state::alarm_configuration_events`]). A name this store holds no alarm for
         // deletes nothing, so it announces nothing.
+        let key = key_of(name);
         let deleted = store
             .alarms
-            .get(name.as_str())
+            .get(&key)
             .and_then(|stored| {
                 crate::state::alarm_configuration_events::AlarmConfigurationChange::of_metric_deletion(
                     &stored.alarm,
@@ -313,7 +321,7 @@ fn delete_named_alarms(
                 )
             })
             .or_else(|| {
-                store.composite_alarms.get(name.as_str()).and_then(|stored| {
+                store.composite_alarms.get(&key).and_then(|stored| {
                     crate::state::alarm_configuration_events::AlarmConfigurationChange::of_composite_deletion(
                         &stored.alarm,
                         now,
@@ -321,20 +329,20 @@ fn delete_named_alarms(
                 })
             })
             .or_else(|| {
-                store.log_alarms.get(name.as_str()).and_then(|stored| {
+                store.log_alarms.get(&key).and_then(|stored| {
                     crate::state::alarm_configuration_events::AlarmConfigurationChange::of_log_deletion(
                         &stored.alarm,
                         now,
                     )
                 })
             });
-        store.alarms.remove(name.as_str());
-        store.composite_alarms.remove(name.as_str());
-        store.log_alarms.remove(name.as_str());
+        store.alarms.remove(&key);
+        store.composite_alarms.remove(&key);
+        store.log_alarms.remove(&key);
         // The state the alarm's last state-change event announced goes with the alarm: an
         // alarm written again under this name is a NEW alarm, and its first transition moves
         // it out of the state that write left rather than out of the deleted alarm's.
-        store.published_alarm_states.remove(name.as_str());
+        store.published_alarm_states.remove(&key);
         if let Some(change) = deleted {
             store.enqueue_configuration_change(change);
         }
@@ -342,7 +350,7 @@ fn delete_named_alarms(
     // A deleted alarm is an input every composite alarm whose rule references it loses,
     // so the alarms downstream of this call are evaluated before it returns.
     for name in &named {
-        store.make_parents_due(name, now);
+        store.make_parents_due(&key_of(name), now);
     }
     store.evaluate_composite_alarms(
         now,

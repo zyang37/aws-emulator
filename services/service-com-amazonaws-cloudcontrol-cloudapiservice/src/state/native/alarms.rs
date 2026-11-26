@@ -12,9 +12,10 @@
 //! report and its own evaluation then grades.
 //!
 //! An alarm's name "must be unique within the Region" (`PutMetricAlarmInput$AlarmName`), and
-//! the owning service holds its alarms in ONE namespace keyed by that name — so a reference
-//! resolves to the same alarm whichever Region the call naming it was signed for, and the
-//! Region a create or an update was signed for is the Region the alarm's own ARN is built in.
+//! the owning service holds its alarms keyed by Region and name (`cw::AlarmKey`) — so a
+//! reference resolves to the alarm of the Region the call naming it was signed for, never to
+//! another Region's alarm of that name, and the Region a create or an update was signed for is
+//! the Region the alarm is stored in and its own ARN is built in.
 //!
 //! The resource model is the type's registry schema. Catalog source: the
 //! `AWS::CloudWatch::Alarm` resource provider schema's `properties`, whose
@@ -213,26 +214,28 @@ impl NativeResourceProvider for AlarmProvider {
     }
 
     fn read(&self, region: &str, identifier: &str) -> Option<Value> {
-        // One namespace per account, so an alarm is the same alarm whichever Region a call
-        // that names it was signed for: see this module's header.
-        let _ = region;
+        // The alarm of the Region the call was signed for: see this module's header.
         self.state
             .lock()
             .alarms
-            .get(identifier)
+            .get(&cw::alarm_key(region, identifier))
             .map(|stored| model(identifier, stored))
     }
 
     fn list(&self, region: &str, after: Option<&str>, limit: usize) -> Vec<(String, Value)> {
-        // One namespace, whichever Region the call was signed for.
-        let _ = region;
+        // The alarms of the Region the call was signed for only.
         let store = self.state.lock();
         // The owning store keys its metric alarms by name; the map is a hash map there, so
         // the window a listing pages over is selected here rather than read as a range —
         // at most `limit` names, the smallest that sort after `after`, so the memory one
         // listing costs is the page it answers.
         let mut window: ::std::collections::BTreeSet<&String> = ::std::collections::BTreeSet::new();
-        for name in store.alarms.keys() {
+        for name in store
+            .alarms
+            .keys()
+            .filter(|key| key.region == region)
+            .map(|key| &key.name)
+        {
             if after.is_some_and(|after| name.as_str() <= after) {
                 continue;
             }
@@ -246,7 +249,7 @@ impl NativeResourceProvider for AlarmProvider {
             .filter_map(|name| {
                 store
                     .alarms
-                    .get(name)
+                    .get(&cw::alarm_key(region, name))
                     .map(|stored| (name.clone(), model(name, stored)))
             })
             .collect()
@@ -266,17 +269,18 @@ impl NativeResourceProvider for AlarmProvider {
         // already holds — of this kind or of any other, since "this name must be unique
         // within the Region" — is that service's own already-exists verdict, and its quota
         // bounds what this create may add.
-        if store.alarm_kind(identifier).is_some() {
+        let key = cw::alarm_key(region, identifier);
+        if store.alarm_kind(&key).is_some() {
             return Err(NativeRefusal::AlreadyExists);
         }
-        if store.alarm_count() >= cw::MAX_ALARMS {
+        if store.alarm_count(region) >= cw::MAX_ALARMS {
             return Err(NativeRefusal::AtCapacity(format!(
                 "the quota of {} alarms has already been reached",
                 cw::MAX_ALARMS
             )));
         }
         write(&mut store, identifier, region, desired, now, false);
-        let stored = store.alarms.get(identifier).ok_or(NativeRefusal::NotFound)?;
+        let stored = store.alarms.get(&key).ok_or(NativeRefusal::NotFound)?;
         Ok(model(identifier, stored))
     }
 
@@ -289,35 +293,36 @@ impl NativeResourceProvider for AlarmProvider {
     ) -> Result<Value, NativeRefusal> {
         let now = epoch_secs(at);
         let mut store = self.state.lock();
-        if !store.alarms.contains_key(identifier) {
+        let key = cw::alarm_key(region, identifier);
+        if !store.alarms.contains_key(&key) {
             return Err(NativeRefusal::NotFound);
         }
         let desired = DesiredModel::read(identifier, properties, &cw::alarm_arn(region, identifier))?;
         write(&mut store, identifier, region, desired, now, true);
-        let stored = store.alarms.get(identifier).ok_or(NativeRefusal::NotFound)?;
+        let stored = store.alarms.get(&key).ok_or(NativeRefusal::NotFound)?;
         Ok(model(identifier, stored))
     }
 
     fn delete(&self, region: &str, identifier: &str, at: SystemTime) -> Result<(), NativeRefusal> {
-        // One namespace, whichever Region the call was signed for.
-        let _ = region;
+        // The alarm of the Region the call was signed for.
+        let key = cw::alarm_key(region, identifier);
         let now = epoch_secs(at);
         let mut store = self.state.lock();
-        if !store.alarms.contains_key(identifier) {
+        if !store.alarms.contains_key(&key) {
             return Err(NativeRefusal::NotFound);
         }
         // An alarm a composite alarm references cannot be deleted while that reference
         // stands — the owning service raises its own error about it, which the handler maps
         // to no verdict of its own, and the alarm stays.
-        if !store.composite_alarm_referrers(identifier).is_empty() {
+        if !store.composite_alarm_referrers(&key).is_empty() {
             return Err(NativeRefusal::Rejected(format!(
                 "Cannot delete {identifier} as there are composite alarm(s) depending on it."
             )));
         }
-        store.alarms.remove(identifier);
+        store.alarms.remove(&key);
         // A deleted alarm is an input every composite alarm whose rule references it loses,
         // so those alarms are owed their own evaluation from this instant.
-        store.make_parents_due(identifier, now);
+        store.make_parents_due(&key, now);
         Ok(())
     }
 }
@@ -518,14 +523,16 @@ fn write(
     now: f64,
     replacing: bool,
 ) {
-    let previous = store.alarms.get(identifier).map(|stored| stored.alarm.clone());
+    // The alarm of the Region this write was signed for (`cw::AlarmKey`).
+    let key = cw::alarm_key(region, identifier);
+    let previous = store.alarms.get(&key).map(|stored| stored.alarm.clone());
     // The WARM-UP window the alarm is standing in, which this write leaves exactly where it is:
     // the warm-up configuration itself is one this path carries over rather than applies, so the
     // window it opened is the same one — and an alarm still inside it goes on reporting that
     // (`cw::alarm_evaluation::warm_up`).
     let warm_up_ends_secs = store
         .alarms
-        .get(identifier)
+        .get(&key)
         .and_then(|stored| stored.warm_up_ends_secs);
     let state = previous.as_ref().map(|alarm| {
         (
@@ -610,12 +617,12 @@ fn write(
     let history_data = cw::configuration_update_history_data(previous.as_ref(), &alarm);
     let creation_id = store
         .alarms
-        .get(identifier)
+        .get(&key)
         .map(|stored| stored.creation_id.clone())
         .unwrap_or_else(|| cw::alarm_creation_id(now));
     let tags = desired.tags;
     store.alarms.insert(
-        identifier.to_string(),
+        key.clone(),
         cw::StoredAlarm {
             alarm,
             // A Cloud Control update applies the WHOLE model, so the tag set the model
@@ -638,7 +645,7 @@ fn write(
         },
     );
     store.record_history(
-        identifier,
+        &key,
         now,
         AlarmHistoryItem {
             alarm_name: Some(identifier.to_string()),

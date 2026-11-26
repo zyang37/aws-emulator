@@ -73,6 +73,9 @@ pub const AUTO_ROLLBACK_EVENT_STOP_ON_ALARM: &str = "DEPLOYMENT_STOP_ON_ALARM";
 struct Gate {
     /// The deployment the gate stops.
     deployment_id: String,
+    /// The Region the deployment was created in: the Region whose CloudWatch alarms the gate
+    /// polls, since an alarm is a resource of one Region and is named here by its name.
+    region: String,
     /// The alarms it polls, in the order its configuration lists them, with
     /// duplicates and blank names dropped.
     alarms: Vec<String>,
@@ -217,6 +220,7 @@ fn gate_of(
     }
     Some(Gate {
         deployment_id: deployment.deployment_id.clone(),
+        region: deployment.region.clone(),
         alarms,
         ignore_poll_alarm_failure: configuration.ignore_poll_alarm_failure,
         rolls_back: rolls_back_on_alarm(state, deployment),
@@ -283,26 +287,38 @@ fn rolls_back_on_alarm(
 /// ONE CloudWatch read for every gate, so a request costs one lock of that store
 /// rather than one per deployment. Call it with this service's own store guard
 /// already released: the two stores are never locked at once.
+///
+/// Keyed by the Region each gate polls in beside the alarm name: one name in two Regions is
+/// two alarms, with two states.
 fn alarm_states<Eng: Send + Sync + 'static>(
     engine: &Eng,
     armed: &[Gate],
-) -> HashMap<String, Option<String>> {
-    let names: BTreeSet<&str> = armed
+) -> HashMap<(String, String), Option<String>> {
+    let names: BTreeSet<(&str, &str)> = armed
         .iter()
-        .flat_map(|gate| gate.alarms.iter().map(String::as_str))
+        .flat_map(|gate| {
+            gate.alarms
+                .iter()
+                .map(|name| (gate.region.as_str(), name.as_str()))
+        })
         .collect();
     let Some(state) = cloudwatch::state::service_state(engine) else {
         // No CloudWatch beside this service is the case where alarm status
         // information cannot be retrieved at all.
         return names
             .into_iter()
-            .map(|name| (name.to_string(), None))
+            .map(|(region, name)| ((region.to_string(), name.to_string()), None))
             .collect();
     };
     let store = state.lock();
     names
         .into_iter()
-        .map(|name| (name.to_string(), store.alarm_state_value(name)))
+        .map(|(region, name)| {
+            (
+                (region.to_string(), name.to_string()),
+                store.referenced_alarm_state_value(region, name),
+            )
+        })
         .collect()
 }
 
@@ -312,8 +328,13 @@ impl Gate {
     /// A sounding alarm stops it whatever `ignorePollAlarmFailure` says — that
     /// member is about state the poll could not RETRIEVE, not about the state it
     /// retrieved — so the activated alarms are looked for first.
-    fn verdict(&self, polled: &HashMap<String, Option<String>>) -> Option<Stop> {
-        let state_of = |name: &String| polled.get(name).cloned().flatten();
+    fn verdict(&self, polled: &HashMap<(String, String), Option<String>>) -> Option<Stop> {
+        let state_of = |name: &String| {
+            polled
+                .get(&(self.region.clone(), name.clone()))
+                .cloned()
+                .flatten()
+        };
         let named = |predicate: &dyn Fn(&String) -> bool| -> Vec<String> {
             self.alarms
                 .iter()

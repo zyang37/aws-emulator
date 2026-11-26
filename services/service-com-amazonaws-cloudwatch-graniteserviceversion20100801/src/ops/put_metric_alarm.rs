@@ -1078,12 +1078,16 @@ fn write_alarm(
     region: &str,
     now: f64,
 ) -> Result<(), PutMetricAlarmError> {
+    // The alarm this write creates or replaces is the one of THIS Region: one name in two
+    // Regions is two independent alarms ([`crate::state::AlarmKey`]), so a write in one never
+    // replaces, re-states or re-tags the other.
+    let key = crate::state::alarm_key(region, &input.alarm_name);
     // An alarm name names ONE alarm whatever kind it is ("This name must be unique within
     // the Region." — `PutCompositeAlarmInput$AlarmName`), so this writer refuses a name
     // another kind of alarm already holds, exactly as the other alarm writers refuse one a
     // metric alarm holds. Without every half the store could hold two alarms under one name.
     if store
-        .alarm_kind(&input.alarm_name)
+        .alarm_kind(&key)
         .is_some_and(|kind| kind != crate::state::ALARM_TYPE_METRIC)
     {
         return Err(crate::scaffolded::Scaffolded::validation_error(format!(
@@ -1101,13 +1105,13 @@ fn write_alarm(
     // this write replaced.
     let previous = store
         .alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.alarm.clone());
     // The tag set the alarm already carries, which an update keeps
     // (`PutMetricAlarmInput$Tags`).
     let existing_tags = store
         .alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.tags.clone())
         .unwrap_or_default();
     // The WARM-UP window this write leaves the alarm in: "After you create or update the alarm,
@@ -1115,7 +1119,7 @@ fn write_alarm(
     // (`WarmUpConfiguration$WarmUpPeriodDurationInMinutes`), measured against the window the
     // alarm is already standing in ([`crate::state::alarm_evaluation::warm_up::window_end_secs`]).
     let warm_up_ends_secs = crate::state::alarm_evaluation::warm_up::window_end_secs(
-        store.alarms.get(&input.alarm_name),
+        store.alarms.get(&key),
         input.warm_up_configuration.as_ref(),
         now,
     );
@@ -1133,7 +1137,7 @@ fn write_alarm(
     // published quota is 5,000 alarms per Region per account, which is also this
     // in-memory store's capacity bound. Replacing an alarm that already exists does not
     // add one, so it is never refused here.
-    if !is_update && store.alarm_count() >= crate::state::MAX_ALARMS {
+    if !is_update && store.alarm_count(region) >= crate::state::MAX_ALARMS {
         return Err(PutMetricAlarmErrorModeled::LimitExceededFault(LimitExceededFault {
             message: Some(crate::state::ALARM_QUOTA_REACHED.to_string()),
         })
@@ -1148,11 +1152,11 @@ fn write_alarm(
     if watches_a_metrics_insights_query(input)
         && !store
             .alarms
-            .get(&input.alarm_name)
+            .get(&key)
             .is_some_and(|stored| {
                 crate::state::watches_a_metrics_insights_query(&stored.alarm)
             })
-        && store.metrics_insights_alarm_count() >= crate::state::MAX_METRICS_INSIGHTS_ALARMS
+        && store.metrics_insights_alarm_count(region) >= crate::state::MAX_METRICS_INSIGHTS_ALARMS
     {
         return Err(PutMetricAlarmErrorModeled::LimitExceededFault(LimitExceededFault {
             message: Some(crate::state::ALARM_QUOTA_REACHED.to_string()),
@@ -1255,7 +1259,7 @@ fn write_alarm(
     // alarm.") — while an alarm that was deleted and written again carries a new one.
     let creation_id = store
         .alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.creation_id.clone())
         .unwrap_or_else(|| crate::state::alarm_creation_id(now));
 
@@ -1281,7 +1285,7 @@ fn write_alarm(
     // account holds none. An alarm thresholded by a number names no band and creates nothing.
     store.create_band_models(&alarm, now);
     store.alarms.insert(
-        input.alarm_name.clone(),
+        key.clone(),
         crate::state::StoredAlarm {
             alarm,
             creation_id,
@@ -1312,7 +1316,7 @@ fn write_alarm(
         },
     );
     store.record_history(
-        &input.alarm_name,
+        &key,
         now,
         AlarmHistoryItem {
             alarm_name: Some(input.alarm_name.clone()),

@@ -187,9 +187,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // request lists it in names the same metric.
         let wanted_dimensions = crate::state::dimension_set(input.dimensions.as_deref());
 
+        // Only the alarms of the Region this request was signed for are reported: an alarm is a
+        // resource of one Region ([`crate::state::AlarmKey`]).
+        let region = crate::state::request_region(ctx.parts());
         let mut metric_alarms: Vec<ReportedMetricAlarm> = store
             .alarms
-            .values()
+            .iter()
+            .filter(|(key, _)| key.region == region)
+            .map(|(_, stored)| stored)
             .filter(|stored| {
                 let alarm = &stored.alarm;
                 // "This operation retrieves only standard alarms that are based on the
