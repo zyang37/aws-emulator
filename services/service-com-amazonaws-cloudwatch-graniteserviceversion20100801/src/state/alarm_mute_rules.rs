@@ -319,7 +319,14 @@ impl super::ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         let still_muting = self.active_mute_targets(now);
         let released: Vec<super::alarm_actions::AlarmNotification> = targeted
             .iter()
-            .filter_map(|alarm_name| self.released_alarm_actions(alarm_name, now, &still_muting))
+            // The rule is a resource of ONE Region, so the alarms it targets are that Region's.
+            .filter_map(|alarm_name| {
+                self.released_alarm_actions(
+                    &super::alarm_key(region, alarm_name),
+                    now,
+                    &still_muting,
+                )
+            })
             .collect();
         for notification in released {
             self.queue_notification(notification);
@@ -358,11 +365,12 @@ impl super::ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// delivery with nothing to deliver.
     fn released_alarm_actions(
         &self,
-        alarm_name: &str,
+        key: &super::AlarmKey,
         now: f64,
         still_muting: &[(String, Vec<String>)],
     ) -> Option<super::alarm_actions::AlarmNotification> {
-        let released = if let Some(stored) = self.alarms.get(alarm_name) {
+        let alarm_name = key.name.as_str();
+        let released = if let Some(stored) = self.alarms.get(key) {
             super::alarm_actions::AlarmNotification::of_transition(
                 &stored.alarm,
                 // The state the alarm stands in is the state it moved to: the actions released
@@ -370,14 +378,14 @@ impl super::ComAmazonawsCloudwatchGraniteserviceversion20100801State {
                 &super::AlarmStateSnapshot::of_metric_alarm(&stored.alarm),
                 now,
             )
-        } else if let Some(stored) = self.composite_alarms.get(alarm_name) {
+        } else if let Some(stored) = self.composite_alarms.get(key) {
             super::alarm_actions::AlarmNotification::of_composite_transition(
                 &stored.alarm,
-                &self.child_alarm_states(&stored.child_names),
+                &self.child_alarm_states(&key.region, &stored.child_names),
                 &super::AlarmStateSnapshot::of_composite_alarm(&stored.alarm),
                 now,
             )
-        } else if let Some(stored) = self.log_alarms.get(alarm_name) {
+        } else if let Some(stored) = self.log_alarms.get(key) {
             // A log alarm's record names the EXECUTION whose aggregate decided the state it is
             // in, which is its newest run.
             stored.query_executions.last().and_then(|execution| {

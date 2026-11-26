@@ -197,7 +197,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // not-found of this class in this service. A rule TARGETS an alarm by name, so the
         // filter keeps the rules whose `MuteTargets` name it.
         if let Some(alarm_name) = input.alarm_name.as_deref() {
-            if store.alarm_kind(alarm_name).is_none() {
+            if store
+                .alarm_kind(&crate::state::alarm_key(&region, alarm_name))
+                .is_none()
+            {
                 return Err(ListAlarmMuteRulesErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
                         resource_type: Some(

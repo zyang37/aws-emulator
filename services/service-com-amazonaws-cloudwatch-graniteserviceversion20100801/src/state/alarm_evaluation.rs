@@ -102,8 +102,9 @@ use ::serde_json::{Map, Value};
 use super::alarm_actions::AlarmNotification;
 use super::metric_math::MathValue;
 use super::{
-    dimension_set, to_timestamp, weighted_percentile, AlarmStateSnapshot, BasicStatistics,
-    ComAmazonawsCloudwatchGraniteserviceversion20100801State as State, MetricKey, StoredDatum,
+    dimension_set, to_timestamp, weighted_percentile, AlarmKey, AlarmStateSnapshot,
+    BasicStatistics, ComAmazonawsCloudwatchGraniteserviceversion20100801State as State, MetricKey,
+    StoredDatum,
     ALARM_STATE_ALARM, ALARM_STATE_INSUFFICIENT_DATA, ALARM_STATE_OK, ALARM_TYPE_METRIC,
     HISTORY_DATA_VERSION, MAX_STATE_REASON_DATA_LEN,
 };
@@ -742,19 +743,19 @@ fn evaluation_range_periods(
 /// ([`super::ComAmazonawsCloudwatchGraniteserviceversion20100801State::evaluate_composite_alarms`])
 /// cannot settle the alarms a request pays for in two different orders. Oldest first is what
 /// makes the alarm that has waited longest the one a request whose budget stops it early still
-/// settles; the name tie-break is what keeps the pass deterministic.
-pub(super) fn due_order<'name>(
-    alarms: impl Iterator<Item = (&'name str, f64)>,
-) -> Vec<String> {
-    let mut ordered: Vec<(&str, f64)> = alarms.collect();
-    ordered.sort_by(|(left_name, left_due), (right_name, right_due)| {
+/// settles; the key tie-break (Region, then name) is what keeps the pass deterministic.
+pub(super) fn due_order<'key>(
+    alarms: impl Iterator<Item = (&'key AlarmKey, f64)>,
+) -> Vec<AlarmKey> {
+    let mut ordered: Vec<(&AlarmKey, f64)> = alarms.collect();
+    ordered.sort_by(|(left_key, left_due), (right_key, right_due)| {
         left_due
             .total_cmp(right_due)
-            .then_with(|| left_name.cmp(right_name))
+            .then_with(|| left_key.cmp(right_key))
     });
     ordered
         .into_iter()
-        .map(|(name, _due)| name.to_string())
+        .map(|(key, _due)| key.clone())
         .collect()
 }
 
@@ -1012,7 +1013,7 @@ impl State {
     /// Arm the span the state `SetAlarmState` has just forced on the metric alarm `name` stands
     /// for: its next evaluation is owed at the end of it
     /// ([`Self::forced_state_span_secs`]). A name no metric alarm carries arms nothing.
-    pub fn arm_forced_state(&mut self, name: &str, now_secs: f64) {
+    pub fn arm_forced_state(&mut self, name: &AlarmKey, now_secs: f64) {
         // The alarm as it now stands, read before the write: the span is a function of its own
         // configuration.
         let Some(alarm) = self.alarms.get(name).map(|stored| stored.alarm.clone()) else {
@@ -1074,7 +1075,7 @@ impl State {
         let ordered = due_order(
             self.alarms
                 .iter()
-                .map(|(name, stored)| (name.as_str(), stored.evaluation_due_secs)),
+                .map(|(key, stored)| (key, stored.evaluation_due_secs)),
         );
         for name in ordered {
             if budget.spent() {
@@ -1088,7 +1089,7 @@ impl State {
     /// from the one the alarm reports.
     fn evaluate_metric_alarm(
         &mut self,
-        name: &str,
+        name: &AlarmKey,
         now_secs: f64,
         budget: &mut EvaluationBudget,
     ) {
@@ -1184,7 +1185,7 @@ impl State {
             name,
             now_secs,
             AlarmHistoryItem {
-                alarm_name: Some(name.to_string()),
+                alarm_name: Some(name.name.clone()),
                 alarm_contributor_id: None,
                 alarm_type: Some(ALARM_TYPE_METRIC.to_string()),
                 timestamp: Some(to_timestamp(now_secs)),
@@ -1318,7 +1319,7 @@ impl State {
     /// entry's own state did.
     fn record_contributors(
         &mut self,
-        name: &str,
+        name: &AlarmKey,
         graded: &[GradedContributor],
         now_secs: f64,
     ) {
@@ -1329,7 +1330,7 @@ impl State {
         stored.contributors = graded
             .iter()
             .map(|contributor| {
-                let id = contributor_id(name, Some(&contributor.series));
+                let id = contributor_id(&name.name, Some(&contributor.series));
                 let since = held
                     .iter()
                     .find(|previous| {
@@ -2134,13 +2135,17 @@ impl State {
         // is in, and a write re-stating the same state refreshes its instant — so a consumer
         // following one alarm would otherwise be handed a previous state no event of that alarm
         // ever announced, and the chain of its transitions would not join up.
-        if let Some(announced) = self.published_alarm_states.get(&notification.alarm_name) {
+        // The alarm the record is about, in the Region its own ARN names: one name in two
+        // Regions is two alarms, each with its own chain of announced states and its own
+        // history.
+        let key = notification.alarm_key();
+        if let Some(announced) = self.published_alarm_states.get(&key) {
             notification
                 .state_change
                 .reports_previous_state(announced.clone());
         }
         self.published_alarm_states.insert(
-            notification.alarm_name.clone(),
+            key.clone(),
             notification.state_change.state_document(),
         );
         if let Some(rule_name) = self.muting_alarm_mute_rule(
@@ -2159,7 +2164,7 @@ impl State {
                     &notification.actions,
                     now_secs,
                 );
-                self.record_history(&notification.alarm_name, now_secs, item);
+                self.record_history(&key, now_secs, item);
                 notification.actions.clear();
             }
         }

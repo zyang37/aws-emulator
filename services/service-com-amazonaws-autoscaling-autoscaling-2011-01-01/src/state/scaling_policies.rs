@@ -790,12 +790,12 @@ pub fn sync_policy_alarms<Eng: Send + Sync + 'static>(
     let now = cloudwatch::state::now_secs();
     // The alarms this policy holds and no longer wants go first, so the alarm set left in
     // CloudWatch is exactly the one the policy reports.
+    // The alarms a policy mints live in the policy's own Region (`cloudwatch::state::AlarmKey`).
     for kind in [AlarmKind::High, AlarmKind::Low] {
         if !wanted.contains(&kind) {
-            store.alarms.remove(&policy_alarm_name(
-                &key.auto_scaling_group_name,
-                &policy.alarm_id,
-                kind,
+            store.alarms.remove(&cloudwatch::state::alarm_key(
+                &policy.region,
+                &policy_alarm_name(&key.auto_scaling_group_name, &policy.alarm_id, kind),
             ));
         }
     }
@@ -807,10 +807,11 @@ pub fn sync_policy_alarms<Eng: Send + Sync + 'static>(
     for kind in wanted {
         let name = policy_alarm_name(&key.auto_scaling_group_name, &policy.alarm_id, kind);
         let arn = cloudwatch::state::alarm_arn(&policy.region, &name);
+        let alarm_key = cloudwatch::state::alarm_key(&policy.region, &name);
         // An alarm that already exists keeps the state an evaluation gave it and the tags
         // a caller put on it; only its configuration is rewritten, exactly as
         // `PutMetricAlarm` does.
-        let held = store.alarms.get(&name).map(|stored| {
+        let held = store.alarms.get(&alarm_key).map(|stored| {
             (
                 stored.alarm.state_value.clone(),
                 stored.alarm.state_reason.clone(),
@@ -887,7 +888,7 @@ pub fn sync_policy_alarms<Eng: Send + Sync + 'static>(
             ..cloudwatch::ops::types::MetricAlarm::default()
         };
         store.alarms.insert(
-            name.clone(),
+            alarm_key,
             cloudwatch::state::StoredAlarm {
                 alarm,
                 tags,
@@ -944,10 +945,9 @@ pub fn remove_policy_alarms<Eng: Send + Sync + 'static>(
     let mut store = store.lock();
     for (key, policy) in policies {
         for kind in [AlarmKind::High, AlarmKind::Low] {
-            store.alarms.remove(&policy_alarm_name(
-                &key.auto_scaling_group_name,
-                &policy.alarm_id,
-                kind,
+            store.alarms.remove(&cloudwatch::state::alarm_key(
+                &policy.region,
+                &policy_alarm_name(&key.auto_scaling_group_name, &policy.alarm_id, kind),
             ));
         }
     }

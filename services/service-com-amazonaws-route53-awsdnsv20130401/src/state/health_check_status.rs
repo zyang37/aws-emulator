@@ -339,7 +339,7 @@ fn observe(
     config: &HealthCheckConfig,
     probe: Option<&ProbeReport>,
     reported: &HashMap<String, Option<bool>>,
-    alarm_states: &HashMap<String, Option<String>>,
+    alarm_states: &HashMap<(String, String), Option<String>>,
 ) -> Observation {
     match config.r#type.as_str() {
         // An endpoint of the caller's: what the probe of that endpoint observed
@@ -379,7 +379,9 @@ fn observe(
             let state = config
                 .alarm_identifier
                 .as_ref()
-                .and_then(|identifier| alarm_states.get(identifier.name.as_str()))
+                .and_then(|identifier| {
+                    alarm_states.get(&(identifier.region.clone(), identifier.name.clone()))
+                })
                 .cloned()
                 .flatten();
             match state.as_deref() {
@@ -592,10 +594,12 @@ async fn publish_due_probes<Eng: Send + Sync + 'static>(
     )
     .await
     .unwrap_or_default();
-    let alarm_names: Vec<String> = due
+    // Each alarm is named by its `AlarmIdentifier`, which carries the Region the alarm lives
+    // in beside its name: an alarm is a resource of one Region.
+    let alarm_names: Vec<(String, String)> = due
         .iter()
         .filter_map(|(_, config)| config.alarm_identifier.as_ref())
-        .map(|identifier| identifier.name.clone())
+        .map(|identifier| (identifier.region.clone(), identifier.name.clone()))
         .collect();
     let alarm_states = alarm_states(engine, &alarm_names);
     let assessed: Vec<(String, Observation)> = due
@@ -719,10 +723,12 @@ fn due_checks(
 /// Empty when CloudWatch is not mounted beside this service, which an alarm-backed
 /// check then reads as insufficient data — the same answer it gets for an alarm
 /// nobody created.
+///
+/// Each alarm is named by the Region it lives in and its name, as an `AlarmIdentifier` names it.
 fn alarm_states<Eng: Send + Sync + 'static>(
     engine: &Eng,
-    names: &[String],
-) -> HashMap<String, Option<String>> {
+    names: &[(String, String)],
+) -> HashMap<(String, String), Option<String>> {
     if names.is_empty() {
         return HashMap::new();
     }
@@ -732,7 +738,12 @@ fn alarm_states<Eng: Send + Sync + 'static>(
     let store = state.lock();
     names
         .iter()
-        .map(|name| (name.clone(), store.alarm_state_value(name)))
+        .map(|(region, name)| {
+            (
+                (region.clone(), name.clone()),
+                store.alarm_state_value(region, name),
+            )
+        })
         .collect()
 }
 

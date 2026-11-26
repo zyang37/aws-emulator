@@ -371,13 +371,18 @@ fn write_composite_alarm(
     region: &str,
     now: f64,
 ) -> Result<(), PutCompositeAlarmError> {
+    // The alarm this write creates or replaces, and every alarm its rule and suppressor name,
+    // are alarms of THIS Region ([`crate::state::AlarmKey`]): a rule reads the states of its
+    // own Region's alarms, and a write in one Region never replaces another's.
+    let key_of = |name: &str| crate::state::alarm_key(region, name);
+    let key = key_of(&input.alarm_name);
     // "The name for the composite alarm. This name must be unique within the Region."
     // (`PutCompositeAlarmInput$AlarmName`) — one name names ONE alarm, so a name another kind
     // of alarm already holds cannot also name a composite alarm. Asked before the rule's
     // references below, so a request that is wrong in both ways answers what it answered
     // before this rule check existed.
     if store
-        .alarm_kind(&input.alarm_name)
+        .alarm_kind(&key)
         .is_some_and(|kind| kind != crate::state::ALARM_TYPE_COMPOSITE)
     {
         return Err(crate::scaffolded::Scaffolded::validation_error(format!(
@@ -395,7 +400,7 @@ fn write_composite_alarm(
     // alarms is accepted.
     let missing: Vec<String> = children
         .iter()
-        .filter(|name| store.alarm_kind(name).is_none())
+        .filter(|name| store.alarm_kind(&key_of(name)).is_none())
         .map(|name| crate::state::alarm_arn(region, name))
         .collect();
     if !missing.is_empty() {
@@ -414,7 +419,7 @@ fn write_composite_alarm(
     // account this call was made in, whichever of the two forms the request used.
     if let Some(suppressor) = input.actions_suppressor.as_deref() {
         let named = crate::state::alarm_rule_reference_name(suppressor);
-        if store.alarm_kind(named).is_none() {
+        if store.alarm_kind(&key_of(named)).is_none() {
             return Err(crate::scaffolded::Scaffolded::validation_error(format!(
                 "Could not save the composite alarm as the actions suppressor alarm [{}] does \
                  not exist",
@@ -430,7 +435,7 @@ fn write_composite_alarm(
     // referenced it, since rewriting a parent adds none.
     for child in &children {
         let parents = store
-            .composite_alarm_parents(child)
+            .composite_alarm_parents(&key_of(child))
             .into_iter()
             .filter(|parent| parent != &input.alarm_name)
             .count();
@@ -449,14 +454,14 @@ fn write_composite_alarm(
     // configuration is what the history document records as the configuration replaced.
     let previous = store
         .composite_alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.alarm.clone());
     let is_update = previous.is_some();
 
     // "The quota for alarms for this customer has already been reached." — CloudWatch's
     // published quota is 5,000 alarms per Region per account, counted over every kind of
     // alarm. Replacing an alarm that already exists adds none, so it is never refused.
-    if !is_update && store.alarm_count() >= crate::state::MAX_ALARMS {
+    if !is_update && store.alarm_count(region) >= crate::state::MAX_ALARMS {
         return Err(PutCompositeAlarmErrorModeled::LimitExceededFault(
             LimitExceededFault {
                 message: Some(crate::state::ALARM_QUOTA_REACHED.to_string()),
@@ -470,7 +475,14 @@ fn write_composite_alarm(
     // rewriting one adds none. The class and the sentence are the alarm quota's
     // ([`crate::state::ALARM_QUOTA_REACHED`], the modelled fault's own text): both say a quota
     // for this account's alarms is full.
-    if !is_update && store.composite_alarms.len() >= MAX_COMPOSITE_ALARMS {
+    if !is_update
+        && store
+            .composite_alarms
+            .keys()
+            .filter(|held| held.region == region)
+            .count()
+            >= MAX_COMPOSITE_ALARMS
+    {
         return Err(PutCompositeAlarmErrorModeled::LimitExceededFault(
             LimitExceededFault {
                 message: Some(crate::state::ALARM_QUOTA_REACHED.to_string()),
@@ -543,7 +555,7 @@ fn write_composite_alarm(
     let tags = match &previous {
         Some(_) => store
             .composite_alarms
-            .get(&input.alarm_name)
+            .get(&key)
             .map(|stored| stored.tags.clone())
             .unwrap_or_default(),
         None => input.tags.clone().unwrap_or_default(),
@@ -561,7 +573,7 @@ fn write_composite_alarm(
         );
 
     store.composite_alarms.insert(
-        input.alarm_name.clone(),
+        key.clone(),
         crate::state::StoredCompositeAlarm {
             alarm,
             // Parsed ONCE, by the caller: every later evaluation and relationship read walks
@@ -591,7 +603,7 @@ fn write_composite_alarm(
         },
     );
     store.record_history(
-        &input.alarm_name,
+        &key,
         now,
         AlarmHistoryItem {
             alarm_name: Some(input.alarm_name.clone()),

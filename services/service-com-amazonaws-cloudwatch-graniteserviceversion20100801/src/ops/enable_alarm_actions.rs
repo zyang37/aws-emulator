@@ -145,11 +145,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
 
         let now = crate::state::now_secs();
+        // The alarms named are the ones of the Region this request was signed for.
+        let region = crate::state::request_region(ctx.parts());
         // The store's lock is held for the write only, and released before the alarms are
         // settled below.
         let unknown = {
             let mut store = state.lock();
-            store.set_actions_enabled(&input.alarm_names, true, now)
+            store.set_actions_enabled(&region, &input.alarm_names, true, now)
         };
         // This operation models no error at all, so a name no alarm of this Region answers to
         // is not refused: the alarms that do exist are written and the rest are left alone.

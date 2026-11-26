@@ -248,12 +248,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let mut selected: Vec<(String, &AlarmHistoryItem)> = Vec::new();
         // "If an alarm name is not specified, the histories for either all metric alarms or
-        // all composite alarms are returned." The store is KEYED by alarm name, so naming
-        // one alarm is a lookup rather than a scan.
+        // all composite alarms are returned." The store is KEYED by the alarm's Region and
+        // name ([`crate::state::AlarmKey`]), so naming one alarm is a lookup rather than a
+        // scan — and either way only the histories of the Region this request was signed for
+        // are read: another Region's alarm of the same name has a history of its own.
+        let region = crate::state::request_region(ctx.parts());
         let histories: Vec<&Vec<crate::state::StoredHistoryItem>> = match input.alarm_name.as_deref()
         {
-            Some(alarm_name) => store.alarm_history.get(alarm_name).into_iter().collect(),
-            None => store.alarm_history.values().collect(),
+            Some(alarm_name) => store
+                .alarm_history
+                .get(&crate::state::alarm_key(&region, alarm_name))
+                .into_iter()
+                .collect(),
+            None => store
+                .alarm_history
+                .iter()
+                .filter(|(key, _)| key.region == region)
+                .map(|(_, history)| history)
+                .collect(),
         };
         for history in histories {
             for stored in history {

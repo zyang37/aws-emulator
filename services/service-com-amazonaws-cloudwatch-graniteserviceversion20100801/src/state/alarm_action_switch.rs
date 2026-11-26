@@ -37,8 +37,12 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// not outlive a reconfiguration of the alarm it was forced on. Asking for the setting an
     /// alarm already has changes nothing, so it records nothing, publishes nothing and
     /// re-evaluates nothing either.
+    ///
+    /// The names are resolved in `region`, the Region the request was signed for: another
+    /// Region's alarm of the same name is not touched, and is no alarm of this one.
     pub fn set_actions_enabled(
         &mut self,
+        region: &str,
         names: &[String],
         enabled: bool,
         now_secs: f64,
@@ -64,7 +68,8 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         // not and a write that changed nothing owes neither.
         let mut changes: Vec<AlarmConfigurationChange> = Vec::new();
         for name in named {
-            if let Some(stored) = self.alarms.get_mut(name) {
+            let key = alarm_key(region, name);
+            if let Some(stored) = self.alarms.get_mut(&key) {
                 if stored.alarm.actions_enabled == Some(enabled) {
                     continue;
                 }
@@ -79,7 +84,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
                     now_secs,
                 ));
                 records.push((name.to_string(), ALARM_TYPE_METRIC, data));
-            } else if let Some(stored) = self.composite_alarms.get_mut(name) {
+            } else if let Some(stored) = self.composite_alarms.get_mut(&key) {
                 if stored.alarm.actions_enabled == Some(enabled) {
                     continue;
                 }
@@ -98,7 +103,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
                     now_secs,
                 ));
                 records.push((name.to_string(), ALARM_TYPE_COMPOSITE, data));
-            } else if let Some(stored) = self.log_alarms.get_mut(name) {
+            } else if let Some(stored) = self.log_alarms.get_mut(&key) {
                 if stored.alarm.actions_enabled == Some(enabled) {
                     continue;
                 }
@@ -118,7 +123,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         }
         for (name, kind, data) in records {
             self.record_history(
-                &name,
+                &alarm_key(region, &name),
                 now_secs,
                 AlarmHistoryItem {
                     alarm_name: Some(name.clone()),

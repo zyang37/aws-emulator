@@ -238,6 +238,13 @@ pub struct AlarmNotification {
 }
 
 impl AlarmNotification {
+    /// The key the alarm this record is about is held under: its name, in the Region its own
+    /// ARN names ([`super::AlarmKey::of_arn`]).
+    #[must_use]
+    pub fn alarm_key(&self) -> super::AlarmKey {
+        super::AlarmKey::of_arn(self.alarm_arn.as_deref(), &self.alarm_name)
+    }
+
     /// The record a METRIC alarm's transition to its current state owes, or `None` for an alarm
     /// carrying no name or no state — which is no transition at all.
     ///
@@ -826,7 +833,7 @@ fn record_action(
     let item = action_history_item(notification, action, failure, now_secs);
     state
         .lock()
-        .record_history(&notification.alarm_name, now_secs, item);
+        .record_history(&notification.alarm_key(), now_secs, item);
 }
 
 /// One authorization decision taken in this pass, remembered so the same question is not

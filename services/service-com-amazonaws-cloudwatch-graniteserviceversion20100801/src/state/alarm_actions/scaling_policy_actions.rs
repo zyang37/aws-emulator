@@ -203,7 +203,7 @@ pub fn execute(
     let mut store = state.lock();
     let breach = store
         .alarms
-        .get(&notification.alarm_name)
+        .get(&notification.alarm_key())
         .map(|stored| graded_breach(&stored.alarm));
     let (metric_value, breach_threshold) = breach.unwrap_or((None, None));
     queue(

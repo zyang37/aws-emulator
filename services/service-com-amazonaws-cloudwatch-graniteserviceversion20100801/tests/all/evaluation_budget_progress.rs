@@ -32,7 +32,9 @@
 use serde_json::{json, Value};
 use service_com_amazonaws_cloudwatch_graniteserviceversion20100801 as cloudwatch;
 
-use crate::harness::{build_router_with_engine, graded_window_stamp, now_secs, ok};
+use crate::harness::{
+    build_router_with_engine, graded_window_stamp, now_secs, ok, DEFAULT_REGION,
+};
 
 /// The state an alarm's write leaves behind, which every row seeds its alarms with: "the alarm
 /// state is immediately set to INSUFFICIENT_DATA" (`PutMetricAlarm`). A pass that settles an
@@ -229,7 +231,7 @@ fn reported(engine: &engine::InMemoryEngine, row: &Row) -> Vec<(String, bool)> {
             let name = alarm_name(index);
             let stored = store
                 .alarms
-                .get(&name)
+                .get(&cloudwatch::state::alarm_key(DEFAULT_REGION, &name))
                 .unwrap_or_else(|| panic!("case {:?}: the store holds the alarm {name}", row.case));
             (
                 stored.alarm.state_value.clone().unwrap_or_default(),
@@ -404,7 +406,7 @@ async fn a_composite_pass_given_a_spent_budget_settles_an_alarm_that_has_an_eval
             for (name, due) in row.alarms {
                 let stored = store
                     .composite_alarms
-                    .get_mut(*name)
+                    .get_mut(&cloudwatch::state::alarm_key(DEFAULT_REGION, name))
                     .unwrap_or_else(|| panic!("case {case:?}: the store holds {name}"));
                 stored.alarm.state_value = Some(SEED.to_string());
                 stored.evaluation_due_secs = if *due { 0.0 } else { now + NOT_DUE_SECS };
@@ -424,7 +426,7 @@ async fn a_composite_pass_given_a_spent_budget_settles_an_alarm_that_has_an_eval
         for (name, due) in row.alarms {
             let stored = store
                 .composite_alarms
-                .get(*name)
+                .get(&cloudwatch::state::alarm_key(DEFAULT_REGION, name))
                 .unwrap_or_else(|| panic!("case {case:?}: the store holds {name}"));
             // The rule reads a child in ALARM, so the alarm the pass settled reports ALARM and
             // one whose evaluation is not due yet still reports the state its write left.

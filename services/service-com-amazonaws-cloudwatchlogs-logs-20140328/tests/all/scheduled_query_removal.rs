@@ -533,7 +533,7 @@ fn seed_log_alarm(logs: &Logs, alarm: &str, query_arn: Option<&str>) {
         .state::<cloudwatch::state::ComAmazonawsCloudwatchGraniteserviceversion20100801State>();
     let mut store = state.lock();
     store.log_alarms.insert(
-        alarm.to_string(),
+        cloudwatch::state::alarm_key(REGION, alarm),
         cloudwatch::state::StoredLogAlarm {
             alarm: cloudwatch::ops::types::LogAlarm {
                 alarm_name: Some(alarm.to_string()),

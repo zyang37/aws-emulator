@@ -347,6 +347,9 @@ fn write_alarm(
     region: &str,
     now: f64,
 ) -> Result<(), PutLogAlarmError> {
+    // The alarm this write creates or replaces is the one of THIS Region
+    // ([`crate::state::AlarmKey`]).
+    let key = crate::state::alarm_key(region, &input.alarm_name);
     // "This name must be unique within the Amazon Web Services account and Region."
     // (`PutLogAlarmInput$AlarmName`) — one name names ONE alarm, so a name an alarm of
     // another kind already holds is not a name this call may take. It is a parameter
@@ -355,7 +358,7 @@ fn write_alarm(
     // (HTTP 400), exactly as the metric-alarm and composite-alarm writers refuse a name
     // another kind of alarm holds — and the alarm already there is left untouched.
     if store
-        .alarm_kind(&input.alarm_name)
+        .alarm_kind(&key)
         .is_some_and(|kind| kind != crate::state::ALARM_TYPE_LOG)
     {
         return Err(crate::scaffolded::Scaffolded::validation_error(format!(
@@ -371,7 +374,7 @@ fn write_alarm(
     // the configuration replaced.
     let previous = store
         .log_alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.alarm.clone());
     let is_update = previous.is_some();
 
@@ -379,7 +382,7 @@ fn write_alarm(
     // (`LimitExceededFault`) — CloudWatch's published quota is 5,000 alarms per Region per
     // account, counted over every kind of alarm. Replacing an alarm that already exists
     // adds none, so it is never refused.
-    if !is_update && store.alarm_count() >= crate::state::MAX_ALARMS {
+    if !is_update && store.alarm_count(region) >= crate::state::MAX_ALARMS {
         return Err(PutLogAlarmErrorModeled::LimitExceededFault(LimitExceededFault {
             message: Some(crate::state::ALARM_QUOTA_REACHED.to_string()),
         })
@@ -485,7 +488,7 @@ fn write_alarm(
     let tags = match is_update {
         true => store
             .log_alarms
-            .get(&input.alarm_name)
+            .get(&key)
             .map(|stored| stored.tags.clone())
             .unwrap_or_default(),
         false => input.tags.clone().unwrap_or_default(),
@@ -497,7 +500,7 @@ fn write_alarm(
     // write replaces, so the new configuration is evaluated on the results of its own runs.
     let query_executions = store
         .log_alarms
-        .get(&input.alarm_name)
+        .get(&key)
         .map(|stored| stored.query_executions.clone())
         .unwrap_or_default();
 
@@ -513,7 +516,7 @@ fn write_alarm(
         );
 
     store.log_alarms.insert(
-        input.alarm_name.clone(),
+        key.clone(),
         crate::state::StoredLogAlarm {
             alarm,
             tags,
@@ -528,7 +531,7 @@ fn write_alarm(
         },
     );
     store.record_history(
-        &input.alarm_name,
+        &key,
         now,
         AlarmHistoryItem {
             alarm_name: Some(input.alarm_name.clone()),

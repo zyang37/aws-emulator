@@ -137,6 +137,9 @@ pub struct AlarmWatch {
     deployment_id: String,
     /// `DeploymentAlarms$alarmNames`: "one or more CloudWatch alarm names".
     alarm_names: Vec<String>,
+    /// The Region the service lives in, read off its own ARN: the Region whose CloudWatch
+    /// alarms those names name, since an alarm is a resource of one Region.
+    region: String,
     /// `DeploymentAlarms$rollback`: "determines whether to configure Amazon ECS to roll back
     /// the service if a service deployment fails".
     rollback: bool,
@@ -185,6 +188,10 @@ impl ComAmazonawsEcsAmazonec2containerservicev20141113State {
                     service_name: service.name.clone(),
                     deployment_id: service.deployment_id.clone(),
                     alarm_names: alarms.alarm_names.clone(),
+                    region: ::service_common::arn::parse(&service.arn)
+                        .map(|arn| arn.region.to_string())
+                        .filter(|region| !region.is_empty())
+                        .unwrap_or_else(|| cloudwatch::DEFAULT_REGION.to_string()),
                     rollback: alarms.rollback,
                     started_at: SystemTime::try_from(service.deployment_created_at).ok()?,
                 })
@@ -364,7 +371,7 @@ pub fn settle_deployment_alarms<Eng: Send + Sync + 'static>(engine: &Eng) {
                 // of the state each named alarm is in, whichever kind of alarm it is
                 // (`ComAmazonawsCloudwatchGraniteserviceversion20100801State::child_alarm_states`).
                 let fired: Vec<(String, SystemTime)> = store
-                    .child_alarm_states(&watch.alarm_names)
+                    .child_alarm_states(&watch.region, &watch.alarm_names)
                     .into_iter()
                     .filter(|alarm| {
                         alarm.state_value.as_deref() == Some(cloudwatch::ALARM_STATE_ALARM)
@@ -383,7 +390,7 @@ pub fn settle_deployment_alarms<Eng: Send + Sync + 'static>(engine: &Eng) {
                 // alarms' evaluation, since the span is their configuration's and not this
                 // service's.
                 let span = store
-                    .alarms_verdict_span_secs(&watch.alarm_names)
+                    .alarms_verdict_span_secs(&watch.region, &watch.alarm_names)
                     .and_then(|secs| Duration::try_from_secs_f64(secs).ok())
                     .map(|span| span.min(MAX_ALARM_WATCH));
                 (watch, span, fired)

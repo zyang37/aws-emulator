@@ -3531,8 +3531,12 @@ pub fn retire_policy_alarms<Eng: Send + Sync + 'static>(
     let policy_arn = scaling_policy_arn(key);
     let mut store = store.lock();
     if policy_type == TARGET_TRACKING_POLICY_TYPE {
+        // The alarms the policy minted live in the policy's own Region.
         for kind in AlarmKind::ALL {
-            store.alarms.remove(&policy_alarm_name(key, kind));
+            store.alarms.remove(&cloudwatch::state::alarm_key(
+                &key.target.region,
+                &policy_alarm_name(key, kind),
+            ));
         }
     }
     for stored in store.alarms.values_mut() {
@@ -3682,21 +3686,25 @@ fn apply_alarms<Eng: Send + Sync + 'static>(
     let mut store = store.lock();
     let now = cloudwatch::state::now_secs();
 
+    // The alarms a policy mints live in the policy's own Region (`cloudwatch::state::AlarmKey`).
     for kind in AlarmKind::ALL {
         if wanted.iter().all(|spec| spec.kind != kind) {
-            store.alarms.remove(&policy_alarm_name(key, kind));
+            store
+                .alarms
+                .remove(&cloudwatch::state::alarm_key(region, &policy_alarm_name(key, kind)));
         }
     }
 
     let mut minted = Vec::new();
     for spec in wanted {
         let arn = cloudwatch::state::alarm_arn(region, &spec.name);
+        let alarm_key = cloudwatch::state::alarm_key(region, &spec.name);
         // An alarm that already exists keeps the state an evaluation gave it — including
         // the explanation that state was decided from, which is where the datapoints the
         // evaluation graded are reported (`MetricAlarm$StateReasonData`) — and the tags a
         // caller put on it; only its configuration is rewritten, exactly as PutMetricAlarm
         // does.
-        let existing = store.alarms.get(&spec.name).map(|stored| {
+        let existing = store.alarms.get(&alarm_key).map(|stored| {
             (
                 stored.alarm.state_value.clone(),
                 stored.alarm.state_reason.clone(),
@@ -3728,7 +3736,7 @@ fn apply_alarms<Eng: Send + Sync + 'static>(
         // own, exactly as PutMetricAlarm does.
         let creation_id = store
             .alarms
-            .get(&spec.name)
+            .get(&alarm_key)
             .map(|stored| stored.creation_id.clone())
             .unwrap_or_else(|| cloudwatch::state::alarm_creation_id(now));
         let alarm = MetricAlarm {
@@ -3773,7 +3781,7 @@ fn apply_alarms<Eng: Send + Sync + 'static>(
             ..MetricAlarm::default()
         };
         store.alarms.insert(
-            spec.name.clone(),
+            alarm_key,
             cloudwatch::state::StoredAlarm {
                 alarm,
                 tags,

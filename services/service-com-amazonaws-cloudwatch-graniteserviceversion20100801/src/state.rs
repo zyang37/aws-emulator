@@ -2249,14 +2249,15 @@ pub struct ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// Every time series any `PutMetricData` call has created, with its datapoints in
     /// ingest order.
     pub metrics: HashMap<MetricKey, Vec<StoredDatum>>,
-    /// Metric alarms by alarm name.
-    pub alarms: HashMap<String, StoredAlarm>,
-    /// Composite alarms by alarm name.
-    pub composite_alarms: HashMap<String, StoredCompositeAlarm>,
-    /// Log alarms by alarm name.
-    pub log_alarms: HashMap<String, StoredLogAlarm>,
-    /// Alarm history by alarm name, in append order.
-    pub alarm_history: HashMap<String, Vec<StoredHistoryItem>>,
+    /// Metric alarms by the Region they live in and their name ([`AlarmKey`]).
+    pub alarms: HashMap<AlarmKey, StoredAlarm>,
+    /// Composite alarms by the Region they live in and their name ([`AlarmKey`]).
+    pub composite_alarms: HashMap<AlarmKey, StoredCompositeAlarm>,
+    /// Log alarms by the Region they live in and their name ([`AlarmKey`]).
+    pub log_alarms: HashMap<AlarmKey, StoredLogAlarm>,
+    /// Alarm history by the Region and name of the alarm it is about ([`AlarmKey`]), in
+    /// append order.
+    pub alarm_history: HashMap<AlarmKey, Vec<StoredHistoryItem>>,
     /// The sequence number the next recorded history item takes.
     pub next_history_sequence: u64,
     /// Metric streams by the Region they live in and their name ([`MetricStreamKey`]).
@@ -2309,13 +2310,14 @@ pub struct ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     pub pending_configuration_changes:
         VecDeque<alarm_configuration_events::AlarmConfigurationChange>,
     /// The `detail.state` document the last state-change event each alarm published reported,
-    /// by alarm name — what the NEXT state change of that alarm reports as the state it moved
-    /// out of ([`alarm_actions::state_change_events::AlarmStateChange::reports_previous_state`]).
+    /// by the alarm's Region and name ([`AlarmKey`]) — what the NEXT state change of that alarm
+    /// reports as the state it moved out of
+    /// ([`alarm_actions::state_change_events::AlarmStateChange::reports_previous_state`]).
     ///
     /// One entry per alarm that has ever moved, dropped with the alarm itself: an alarm written
     /// again under a name that was deleted is a new alarm, whose first transition moves it out
     /// of the state that write left rather than out of a state the alarm before it published.
-    pub published_alarm_states: HashMap<String, Value>,
+    pub published_alarm_states: HashMap<AlarmKey, Value>,
     /// The in-process task that waits for this store's due alarm evaluations and delivers
     /// what the transitions they materialise owe ([`alarm_actions::drive_alarm_clock`]), when
     /// one is running.
@@ -2485,6 +2487,69 @@ pub fn request_region(parts: &::http::request::Parts) -> String {
 
 /// The region an unsigned request is answered in.
 pub const DEFAULT_REGION: &str = "us-east-1";
+
+/// The identity an alarm of any kind — metric, composite or log — and its history are held
+/// under: the Region it lives in and its name.
+///
+/// An alarm is a REGIONAL resource: its ARN carries the Region
+/// (`arn:aws:cloudwatch:Region:account-id:alarm:alarm-name`, `TagResourceInput$ResourceARN`)
+/// and its name "must be unique within the Amazon Web Services account and Region"
+/// (`PutMetricAlarmInput$AlarmName`) — so one name in two Regions is two independent alarms,
+/// with their own configuration, state, history and tags. The Region is therefore part of the
+/// key rather than merely part of what a read reports, so a write in one Region can never
+/// replace, delete or move another Region's alarm, and a read in one Region never lists
+/// another's.
+///
+/// Ordered by Region and then by name, which is the order a listing of ONE Region's alarms
+/// walks them in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AlarmKey {
+    /// The Region the alarm lives in, as the request that wrote it was signed for.
+    pub region: String,
+    /// The alarm's name, unique within that Region across every kind of alarm.
+    pub name: String,
+}
+
+impl AlarmKey {
+    /// The key of the alarm `name` in the Region its own ARN `arn` names, falling back to
+    /// [`DEFAULT_REGION`] for an alarm whose ARN is absent or names no Region — the Region an
+    /// unsigned write would have stored it in.
+    #[must_use]
+    pub fn of_arn(arn: Option<&str>, name: &str) -> Self {
+        let region = arn
+            .and_then(::service_common::arn::parse)
+            .map(|parsed| parsed.region)
+            .filter(|region| !region.is_empty())
+            .unwrap_or(DEFAULT_REGION);
+        alarm_key(region, name)
+    }
+}
+
+/// The key the alarm `name` of `region` is held under ([`AlarmKey`]).
+pub fn alarm_key(region: &str, name: &str) -> AlarmKey {
+    AlarmKey {
+        region: region.to_string(),
+        name: name.to_string(),
+    }
+}
+
+/// The key the alarm REFERENCE `reference` — an alarm name or an alarm ARN, the two forms every
+/// member naming an alarm accepts — is held under: an ARN names its own Region, and a bare name
+/// is resolved in `region`, the Region of whoever is asking.
+///
+/// The seam a component of ANOTHER service resolves an alarm it was configured with through, so
+/// an alarm named by ARN is read in the Region the ARN names and one named by name in the
+/// caller's own Region, rather than in whichever Region happens to hold an alarm of that name.
+pub fn alarm_reference_key(region: &str, reference: &str) -> AlarmKey {
+    let name = alarm_rule_reference_name(reference);
+    let arn_region = reference
+        .starts_with("arn:")
+        .then(|| ::service_common::arn::parse(reference))
+        .flatten()
+        .map(|parsed| parsed.region)
+        .filter(|named| !named.is_empty());
+    alarm_key(arn_region.unwrap_or(region), name)
+}
 
 /// A metric alarm's ARN: `arn:aws:cloudwatch:<region>:<account>:alarm:<AlarmName>`.
 pub fn alarm_arn(region: &str, alarm_name: &str) -> String {
@@ -3650,20 +3715,24 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         match resource.kind {
             // An alarm ARN does not say which KIND of alarm it names, and one name belongs
             // to at most one of the three stores, so all three answer for it.
-            TaggableKind::Alarm => self
-                .alarms
-                .get(resource.name)
-                .map(|stored| stored.tags.as_slice())
-                .or_else(|| {
-                    self.composite_alarms
-                        .get(resource.name)
-                        .map(|stored| stored.tags.as_slice())
-                })
-                .or_else(|| {
-                    self.log_alarms
-                        .get(resource.name)
-                        .map(|stored| stored.tags.as_slice())
-                }),
+            // An alarm is held under the Region its ARN names ([`AlarmKey`]), so the ARN of
+            // one Region's alarm never reaches the alarm of that name in another.
+            TaggableKind::Alarm => {
+                let key = alarm_key(resource.region, resource.name);
+                self.alarms
+                    .get(&key)
+                    .map(|stored| stored.tags.as_slice())
+                    .or_else(|| {
+                        self.composite_alarms
+                            .get(&key)
+                            .map(|stored| stored.tags.as_slice())
+                    })
+                    .or_else(|| {
+                        self.log_alarms
+                            .get(&key)
+                            .map(|stored| stored.tags.as_slice())
+                    })
+            }
             TaggableKind::MetricStream => self
                 .metric_streams
                 .get(&metric_stream_key(resource.region, resource.name))
@@ -3687,14 +3756,15 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     pub fn resource_tags_mut(&mut self, resource: &TaggableResource<'_>) -> Option<&mut Vec<Tag>> {
         match resource.kind {
             TaggableKind::Alarm => {
-                if let Some(stored) = self.alarms.get_mut(resource.name) {
+                let key = alarm_key(resource.region, resource.name);
+                if let Some(stored) = self.alarms.get_mut(&key) {
                     return Some(&mut stored.tags);
                 }
-                if let Some(stored) = self.composite_alarms.get_mut(resource.name) {
+                if let Some(stored) = self.composite_alarms.get_mut(&key) {
                     return Some(&mut stored.tags);
                 }
                 self.log_alarms
-                    .get_mut(resource.name)
+                    .get_mut(&key)
                     .map(|stored| &mut stored.tags)
             }
             TaggableKind::MetricStream => self
@@ -3859,10 +3929,14 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// are dropped and what remains for it is trimmed to [`MAX_HISTORY_ITEMS_PER_ALARM`],
     /// oldest first, while the store-wide sweep stays on the read path
     /// ([`Self::expire_history`]) so one append never re-scans every retained item.
-    pub fn record_history(&mut self, alarm_name: &str, now_secs: f64, item: AlarmHistoryItem) {
+    ///
+    /// The history is the history of ONE Region's alarm ([`AlarmKey`]): `key` names the Region
+    /// the alarm lives in beside its name, so two Regions' alarms of one name keep two
+    /// histories.
+    pub fn record_history(&mut self, key: &AlarmKey, now_secs: f64, item: AlarmHistoryItem) {
         // A history for an alarm this store holds none for yet needs a slot, so make one by
         // evicting the least recently written history when the store is already full.
-        while !self.alarm_history.contains_key(alarm_name)
+        while !self.alarm_history.contains_key(key)
             && self.alarm_history.len() >= MAX_ALARM_HISTORIES
             && self.evict_oldest_history()
         {}
@@ -3870,7 +3944,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
         self.next_history_sequence = sequence.wrapping_add(1);
         let history = self
             .alarm_history
-            .entry(alarm_name.to_string())
+            .entry(key.clone())
             .or_default();
         history.retain(|stored| within_retention(stored, now_secs));
         history.push(StoredHistoryItem { sequence, item });
@@ -3974,9 +4048,14 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// changes rather than a span after it: the call that materialised the child's transition
     /// materialises the parent's too and delivers the actions it fires. A composite alarm no
     /// rule input touched keeps the instant it carries.
-    pub fn make_parents_due(&mut self, name: &str, now_secs: f64) {
-        for stored in self.composite_alarms.values_mut() {
-            if stored.child_names.iter().any(|child| child == name) {
+    ///
+    /// A rule reads only alarms of its own Region, so only the composite alarms of the Region
+    /// `key` names are made due.
+    pub fn make_parents_due(&mut self, key: &AlarmKey, now_secs: f64) {
+        for (parent, stored) in &mut self.composite_alarms {
+            if parent.region == key.region
+                && stored.child_names.iter().any(|child| *child == key.name)
+            {
                 stored.evaluation_due_secs = stored.evaluation_due_secs.min(now_secs);
             }
         }
@@ -3989,25 +4068,30 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// (`PutLogAlarmInput$AlarmName`, and the same sentence on the other alarm writers) \u2014 one
     /// name names ONE alarm whatever kind it is, so every writer asks this before it stores an
     /// alarm and refuses a name another kind already holds.
-    pub fn alarm_kind(&self, name: &str) -> Option<&'static str> {
-        if self.alarms.contains_key(name) {
+    ///
+    /// The name is unique within ONE Region, so `key` names the Region it is asked about.
+    pub fn alarm_kind(&self, key: &AlarmKey) -> Option<&'static str> {
+        if self.alarms.contains_key(key) {
             Some(ALARM_TYPE_METRIC)
-        } else if self.composite_alarms.contains_key(name) {
+        } else if self.composite_alarms.contains_key(key) {
             Some(ALARM_TYPE_COMPOSITE)
-        } else if self.log_alarms.contains_key(name) {
+        } else if self.log_alarms.contains_key(key) {
             Some(ALARM_TYPE_LOG)
         } else {
             None
         }
     }
 
-    /// How many alarms this store holds, counting every kind.
+    /// How many alarms this store holds in `region`, counting every kind.
     ///
     /// "The quota for alarms for this customer has already been reached."
     /// (`LimitExceededFault`) \u2014 CloudWatch's alarm quota is per Region per account over every
     /// kind of alarm, so the count every writer checks against [`MAX_ALARMS`] is this one.
-    pub fn alarm_count(&self) -> usize {
-        self.alarms.len() + self.composite_alarms.len() + self.log_alarms.len()
+    pub fn alarm_count(&self, region: &str) -> usize {
+        let in_region = |key: &AlarmKey| key.region == region;
+        self.alarms.keys().filter(|key| in_region(key)).count()
+            + self.composite_alarms.keys().filter(|key| in_region(key)).count()
+            + self.log_alarms.keys().filter(|key| in_region(key)).count()
     }
 
     /// How many of the metric alarms this store holds watch a Metrics Insights QUERY.
@@ -4019,10 +4103,14 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// `Metrics` array carries an Insights query as its expression
     /// ([`metric_math::is_metrics_insights_query`]) — the same reading of that member the
     /// evaluation uses, so an alarm counted here is one evaluated as an Insights alarm.
-    pub fn metrics_insights_alarm_count(&self) -> usize {
+    ///
+    /// Counted in ONE Region, `region`: the quota is per Region per account.
+    pub fn metrics_insights_alarm_count(&self, region: &str) -> usize {
         self.alarms
-            .values()
-            .filter(|stored| watches_a_metrics_insights_query(&stored.alarm))
+            .iter()
+            .filter(|(key, stored)| {
+                key.region == region && watches_a_metrics_insights_query(&stored.alarm)
+            })
             .count()
     }
 
@@ -4030,17 +4118,28 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// it is; `None` when the store holds no alarm of that name.
     ///
     /// "The alarms specified in a composite alarm's rule expression can include metric alarms
-    /// and other composite alarms." (`PutCompositeAlarm`), so both stores are consulted.
-    pub fn alarm_state_value(&self, reference: &str) -> Option<String> {
-        let name = alarm_rule_reference_name(reference);
+    /// and other composite alarms." (`PutCompositeAlarm`), so both stores are consulted — in
+    /// `region`, the Region the reading rule (or caller) lives in: a reference resolves to an
+    /// alarm of that Region only.
+    pub fn alarm_state_value(&self, region: &str, reference: &str) -> Option<String> {
+        let key = alarm_key(region, alarm_rule_reference_name(reference));
         self.alarms
-            .get(name)
+            .get(&key)
             .and_then(|stored| stored.alarm.state_value.clone())
             .or_else(|| {
                 self.composite_alarms
-                    .get(name)
+                    .get(&key)
                     .and_then(|stored| stored.alarm.state_value.clone())
             })
+    }
+
+    /// The current `StateValue` of the alarm `reference` names for a component of ANOTHER
+    /// service: an alarm ARN is read in the Region it names, and a bare name in `region`, the
+    /// Region the asking component's resource lives in ([`alarm_reference_key`]). `None` when no
+    /// alarm of that Region carries the name.
+    pub fn referenced_alarm_state_value(&self, region: &str, reference: &str) -> Option<String> {
+        let key = alarm_reference_key(region, reference);
+        self.alarm_state_value(&key.region, &key.name)
     }
 
     /// Each alarm one composite-alarm rule references, in the order the rule names them: which
@@ -4055,12 +4154,15 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// ([`Self::alarm_state_value`]), so a child reported here is always an alarm the rule
     /// evaluated over. A name the rule references and no alarm answers to is reported with
     /// nothing filled in: the rule read no state for it.
-    pub fn child_alarm_states(&self, names: &[String]) -> Vec<ChildAlarmState> {
+    ///
+    /// The children are resolved in `region`, the Region of the rule that names them.
+    pub fn child_alarm_states(&self, region: &str, names: &[String]) -> Vec<ChildAlarmState> {
         names
             .iter()
             .map(|reference| {
                 let name = alarm_rule_reference_name(reference);
-                if let Some(stored) = self.alarms.get(name) {
+                let key = alarm_key(region, name);
+                if let Some(stored) = self.alarms.get(&key) {
                     return ChildAlarmState::of(
                         name,
                         stored.alarm.alarm_arn.as_deref(),
@@ -4068,7 +4170,7 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
                         stored.alarm.state_transitioned_timestamp.as_ref(),
                     );
                 }
-                match self.composite_alarms.get(name) {
+                match self.composite_alarms.get(&key) {
                     Some(stored) => ChildAlarmState::of(
                         name,
                         stored.alarm.alarm_arn.as_deref(),
@@ -4085,9 +4187,9 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// composite alarms referenced in the AlarmRule field of the composite alarm"
     /// (`DescribeAlarmsInput$ChildrenOfAlarmName`). Empty for an alarm this store does not
     /// hold as a composite alarm.
-    pub fn composite_alarm_children(&self, name: &str) -> Vec<String> {
+    pub fn composite_alarm_children(&self, key: &AlarmKey) -> Vec<String> {
         self.composite_alarms
-            .get(name)
+            .get(key)
             .map(|stored| stored.child_names.clone())
             .unwrap_or_default()
     }
@@ -4107,9 +4209,10 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// left after its first visit.
     ///
     /// Read by a component of another service that has to WAIT for one of these alarms to speak
-    /// about a change it is watching.
+    /// about a change it is watching. The alarms are resolved in `region`, the Region that
+    /// component's resource lives in.
     #[must_use]
-    pub fn alarms_verdict_span_secs(&self, names: &[String]) -> Option<f64> {
+    pub fn alarms_verdict_span_secs(&self, region: &str, names: &[String]) -> Option<f64> {
         let mut pending: Vec<String> = names
             .iter()
             .map(|reference| alarm_rule_reference_name(reference).to_string())
@@ -4121,14 +4224,15 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
                 continue;
             }
             visited.push(name.clone());
-            if let Some(stored) = self.alarms.get(&name) {
+            let key = alarm_key(region, &name);
+            if let Some(stored) = self.alarms.get(&key) {
                 if let Some(span) = alarm_evaluation::verdict_span_secs(&stored.alarm) {
                     longest = Some(longest.map_or(span, |held: f64| held.max(span)));
                 }
                 continue;
             }
             pending.extend(
-                self.composite_alarm_children(&name)
+                self.composite_alarm_children(&key)
                     .iter()
                     .map(|reference| alarm_rule_reference_name(reference).to_string()),
             );
@@ -4138,16 +4242,18 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
 
     /// The composite alarms whose rule references `name`: "These are the composite alarms
     /// that have AlarmRule parameters that reference the alarm named in ParentsOfAlarmName"
-    /// (`DescribeAlarmsInput$ParentsOfAlarmName`) — the alarm itself is never among them.
-    pub fn composite_alarm_parents(&self, name: &str) -> Vec<String> {
+    /// (`DescribeAlarmsInput$ParentsOfAlarmName`) — the alarm itself is never among them, and
+    /// neither is a composite alarm of another Region than the one `key` names.
+    pub fn composite_alarm_parents(&self, key: &AlarmKey) -> Vec<String> {
         let mut parents: Vec<String> = self
             .composite_alarms
             .iter()
             .filter(|(parent, stored)| {
-                parent.as_str() != name
-                    && stored.child_names.iter().any(|child| child == name)
+                parent.region == key.region
+                    && parent.name != key.name
+                    && stored.child_names.iter().any(|child| *child == key.name)
             })
-            .map(|(parent, _)| parent.clone())
+            .map(|(parent, _)| parent.name.clone())
             .collect();
         parents.sort();
         parents
@@ -4160,18 +4266,19 @@ impl ComAmazonawsCloudwatchGraniteserviceversion20100801State {
     /// on). The alarm itself is never among them, and the list is ordered and without repeats.
     ///
     /// This is every reference that would dangle if the alarm named went away.
-    pub fn composite_alarm_referrers(&self, name: &str) -> Vec<String> {
-        let mut referrers = self.composite_alarm_parents(name);
+    pub fn composite_alarm_referrers(&self, key: &AlarmKey) -> Vec<String> {
+        let mut referrers = self.composite_alarm_parents(key);
         referrers.extend(
             self.composite_alarms
                 .iter()
                 .filter(|(parent, stored)| {
-                    parent.as_str() != name
+                    parent.region == key.region
+                        && parent.name != key.name
                         && stored.alarm.actions_suppressor.as_deref().is_some_and(
-                            |suppressor| alarm_rule_reference_name(suppressor) == name,
+                            |suppressor| alarm_rule_reference_name(suppressor) == key.name,
                         )
                 })
-                .map(|(parent, _)| parent.clone()),
+                .map(|(parent, _)| parent.name.clone()),
         );
         referrers.sort();
         referrers.dedup();

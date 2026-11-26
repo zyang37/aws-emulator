@@ -47,14 +47,16 @@ fn modelled(values: &[&str], value: &str) -> bool {
 }
 
 /// The alarm `config` is monitoring, or `None` when it monitors none.
-fn monitored_alarm_name(config: &HealthCheckConfig) -> Option<&str> {
+fn monitored_alarm_name(config: &HealthCheckConfig) -> Option<(&str, &str)> {
     if config.r#type != HEALTH_CHECK_TYPE_CLOUDWATCH_METRIC {
         return None;
     }
+    // An `AlarmIdentifier` names the Region the alarm lives in beside its name, and an alarm is
+    // a resource of one Region, so both are the alarm's identity.
     config
         .alarm_identifier
         .as_ref()
-        .map(|identifier| identifier.name.as_str())
+        .map(|identifier| (identifier.region.as_str(), identifier.name.as_str()))
 }
 
 /// The alarm configuration each of `configs` reports, in the order given.
@@ -68,27 +70,27 @@ pub fn configurations<Eng: Send + Sync + 'static>(
     configs: &[HealthCheckConfig],
 ) -> Vec<Option<CloudWatchAlarmConfiguration>> {
     let absent = || vec![None; configs.len()];
-    let names: Vec<&str> = configs.iter().filter_map(monitored_alarm_name).collect();
+    let names: Vec<(&str, &str)> = configs.iter().filter_map(monitored_alarm_name).collect();
     if names.is_empty() {
         return absent();
     }
     let Some(state) = cloudwatch::state::service_state(engine) else {
         return absent();
     };
-    let monitored: HashMap<&str, CloudWatchAlarmConfiguration> = {
+    let monitored: HashMap<(&str, &str), CloudWatchAlarmConfiguration> = {
         let store = state.lock();
         names
             .into_iter()
-            .filter_map(|name| {
-                let stored = store.alarms.get(name)?;
-                Some((name, alarm_configuration(&stored.alarm)?))
+            .filter_map(|(region, name)| {
+                let stored = store.alarms.get(&cloudwatch::state::alarm_key(region, name))?;
+                Some(((region, name), alarm_configuration(&stored.alarm)?))
             })
             .collect()
     };
     configs
         .iter()
         .map(|config| {
-            monitored_alarm_name(config).and_then(|name| monitored.get(name).cloned())
+            monitored_alarm_name(config).and_then(|name| monitored.get(&name).cloned())
         })
         .collect()
 }

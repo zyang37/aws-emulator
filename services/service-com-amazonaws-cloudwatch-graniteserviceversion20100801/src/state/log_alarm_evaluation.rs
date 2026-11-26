@@ -33,7 +33,8 @@ use ::serde_json::{Map, Value};
 
 use super::alarm_actions::AlarmNotification;
 use super::{
-    to_timestamp, AlarmStateSnapshot, ComAmazonawsCloudwatchGraniteserviceversion20100801State as State,
+    alarm_key, to_timestamp, AlarmKey, AlarmStateSnapshot, DEFAULT_REGION,
+    ComAmazonawsCloudwatchGraniteserviceversion20100801State as State,
     ALARM_STATE_ALARM, ALARM_STATE_INSUFFICIENT_DATA, ALARM_STATE_OK, ALARM_TYPE_LOG,
     HISTORY_DATA_VERSION, MAX_STATE_REASON_DATA_LEN,
 };
@@ -240,6 +241,20 @@ pub struct LogAlarmRunOutcome {
     pub execution_status: Option<&'static str>,
 }
 
+impl LogAlarmQueryRun {
+    /// The key the alarm this run belongs to is held under: its name in its own Region, or in
+    /// [`DEFAULT_REGION`] for an alarm whose ARN named none.
+    #[must_use]
+    pub fn alarm_key(&self) -> AlarmKey {
+        let region = if self.region.is_empty() {
+            DEFAULT_REGION
+        } else {
+            self.region.as_str()
+        };
+        alarm_key(region, &self.alarm_name)
+    }
+}
+
 impl State {
     /// The log alarm query runs the clock has ALREADY made due, claimed in the same critical
     /// section that found them owed: each alarm's next run is armed before this returns, so a
@@ -247,7 +262,7 @@ impl State {
     ///
     /// At most [`MAX_RUNS_PER_SETTLE`] of them, oldest due first; what this leaves stays due.
     pub fn due_log_alarm_runs(&mut self, now_secs: f64) -> Vec<LogAlarmQueryRun> {
-        let mut due: Vec<(f64, String)> = self
+        let mut due: Vec<(f64, AlarmKey)> = self
             .log_alarms
             .iter()
             .filter(|(_, stored)| stored.query_execution_due_secs <= now_secs)
@@ -292,7 +307,8 @@ impl State {
         outcome: &LogAlarmRunOutcome,
         now_secs: f64,
     ) {
-        let Some(stored) = self.log_alarms.get_mut(&run.alarm_name) else {
+        let key = run.alarm_key();
+        let Some(stored) = self.log_alarms.get_mut(&key) else {
             return;
         };
         let status = match (&outcome.failure, outcome.execution_status, outcome.configuration_fault)
@@ -359,7 +375,7 @@ impl State {
             (None, _) => None,
         };
         self.evaluate_log_alarm(
-            &run.alarm_name,
+            &key,
             &query_id,
             evaluation_state,
             outcome.failure.as_deref(),
@@ -375,7 +391,7 @@ impl State {
     /// are the ones configured for the state the alarm moved to.
     fn evaluate_log_alarm(
         &mut self,
-        name: &str,
+        name: &AlarmKey,
         execution_id: &str,
         evaluation_state: Option<String>,
         failure: Option<&str>,
@@ -431,7 +447,7 @@ impl State {
             name,
             now_secs,
             AlarmHistoryItem {
-                alarm_name: Some(name.to_string()),
+                alarm_name: Some(name.name.clone()),
                 alarm_contributor_id: None,
                 alarm_type: Some(ALARM_TYPE_LOG.to_string()),
                 timestamp: Some(to_timestamp(now_secs)),

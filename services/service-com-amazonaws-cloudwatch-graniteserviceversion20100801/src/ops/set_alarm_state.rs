@@ -179,6 +179,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
 
         let now = crate::state::now_secs();
+        // The alarm named is the one of the Region this request was signed for.
+        let region = crate::state::request_region(ctx.parts());
         // "Data was not syntactically valid JSON." (`InvalidFormatFault`) — `StateReasonData`
         // is a JSON document the caller hands this service to carry on the alarm and to
         // publish with the state-change notification, so a value that is no such document is
@@ -194,7 +196,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // settled below: the notifications this write owes are delivered with it released.
         {
             let mut store = state.lock();
-            force_state(&mut store, &input, now, &mut budget)?;
+            force_state(&mut store, &input, &region, now, &mut budget)?;
         }
         // The actions the forced transition fires go out here, together with every
         // evaluation the clock has already made due.
@@ -242,9 +244,13 @@ fn state_reason_data_refusal(data: Option<&str>) -> Option<SetAlarmStateError> {
 fn force_state(
     store: &mut crate::state::ComAmazonawsCloudwatchGraniteserviceversion20100801State,
     input: &SetAlarmStateInput,
+    region: &str,
     now: f64,
     budget: &mut crate::state::alarm_evaluation::EvaluationBudget,
 ) -> Result<(), SetAlarmStateError> {
+    // An alarm lives in ONE Region ([`crate::state::AlarmKey`]), so the name is resolved in
+    // the Region this request was signed for and never reaches another Region's alarm.
+    let key = crate::state::alarm_key(region, &input.alarm_name);
     // Every composite-alarm evaluation the clock has already made due is materialised
     // first, so this write lands on the states the store owes rather than on stale ones.
     store.evaluate_composite_alarms(now, budget);
@@ -253,7 +259,7 @@ fn force_state(
     // three state members and record the same kind of history item; what differs is the
     // item's `AlarmType` and, for a composite alarm, that the forced state suspends the
     // rule evaluation that would otherwise own the alarm's state.
-    let transition = if let Some(stored) = store.alarms.get_mut(&input.alarm_name) {
+    let transition = if let Some(stored) = store.alarms.get_mut(&key) {
         // The state this call moves the alarm OUT of: a history item reports a
         // transition, so the state before the write is as much a part of the record as
         // the state after it.
@@ -296,14 +302,14 @@ fn force_state(
         // children are what the notification this force publishes reports.
         let children = store
             .composite_alarms
-            .get(&input.alarm_name)
-            .map(|stored| store.child_alarm_states(&stored.child_names))
+            .get(&key)
+            .map(|stored| store.child_alarm_states(region, &stored.child_names))
             .unwrap_or_default();
         let snapshot: Vec<(String, Option<String>)> = children
             .iter()
             .map(|child| (child.name.clone(), child.state_value.clone()))
             .collect();
-        if let Some(stored) = store.composite_alarms.get_mut(&input.alarm_name) {
+        if let Some(stored) = store.composite_alarms.get_mut(&key) {
             let previous = crate::state::AlarmStateSnapshot::of_composite_alarm(&stored.alarm);
             let changed = stored.alarm.state_value.as_deref() != Some(input.state_value.as_str());
             stored.alarm.state_value = Some(input.state_value.clone());
@@ -370,7 +376,7 @@ fn force_state(
     // state for as long as it kept asking, and the evaluation that takes the state back, with
     // the transition the next force would then be, would never come due.
     if moved {
-        store.arm_forced_state(&input.alarm_name, now);
+        store.arm_forced_state(&key, now);
     }
 
     // "A summary of the alarm history, in text format."
@@ -394,7 +400,7 @@ fn force_state(
     // last real transition left it.
     if moved {
         store.record_history(
-            &input.alarm_name,
+            &key,
             now,
             AlarmHistoryItem {
                 alarm_name: Some(input.alarm_name.clone()),
@@ -418,7 +424,7 @@ fn force_state(
     // This alarm's new state is an input to every composite alarm whose rule references
     // it, so the alarms downstream of this write are evaluated now rather than at
     // whatever call happens to read them next — out of the same budget as the pass above.
-    store.make_parents_due(&input.alarm_name, now);
+    store.make_parents_due(&key, now);
     store.evaluate_composite_alarms(now, budget);
     Ok(())
 }

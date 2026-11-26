@@ -128,7 +128,7 @@ impl State {
     /// back to its own evaluation, and clears the warm-up evaluation state it was reporting.
     pub(super) fn warm_up_withholds_evaluation(
         &mut self,
-        name: &str,
+        name: &super::super::AlarmKey,
         now_secs: f64,
         budget: &mut EvaluationBudget,
     ) -> bool {
@@ -165,7 +165,7 @@ impl State {
     ///
     /// Only the warm-up's own evaluation state is cleared: any other value the alarm reports
     /// there was put on it by something else and is not this window's to drop.
-    fn end_warm_up(&mut self, name: &str, ended_secs: Option<f64>) {
+    fn end_warm_up(&mut self, name: &super::super::AlarmKey, ended_secs: Option<f64>) {
         let Some(stored) = self.alarms.get_mut(name) else {
             return;
         };
