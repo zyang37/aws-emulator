@@ -210,11 +210,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
 
         let specification = &input.instance_specification;
-        // The store is reached through `self.engine`, and nothing here depends on the
-        // Region a request was signed for: a snapshot carries no Region-derived member (no
-        // ARN, and the Availability Zone belongs to a LOCAL snapshot, which is refused
-        // below), so `ctx` carries nothing this handler reads.
-        let _ = ctx;
+        // The snapshots are created in the Region this request was signed for, of an
+        // instance of that same Region.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The IDs of the data (non-root) volumes to exclude from the multi-volume snapshot
         // set. […] You can specify up to 40 volume IDs per request"
@@ -284,7 +282,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The instance is what selects the volumes, so it is resolved first — by THIS
         // operation's own validator, which answers every id it cannot resolve as malformed
         // (see `require_instance_with_volumes` below for the recorded evidence).
-        let instance = require_instance_with_volumes(&store, &specification.instance_id)?;
+        let instance =
+            require_instance_with_volumes(&store, &region, &specification.instance_id)?;
         let instance_id = instance.instance_id.clone();
         // "The device name of the root device volume" (`Image$RootDeviceName`): the device
         // the instance's own launch put its root volume at, which is what makes one of the
@@ -422,6 +421,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut snapshot_ids: Vec<String> = Vec::with_capacity(sources.len());
         for (source, tags) in sources.iter().zip(tag_sets) {
             snapshot_ids.push(store.insert_snapshot(
+                &region,
                 SnapshotView {
                     // "A description propagated to every snapshot specified by the instance"
                     // (`CreateSnapshotsRequest$Description`).
@@ -521,6 +521,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 /// looking it up again behind an unreachable branch.
 fn require_instance_with_volumes<'a, E>(
     store: &'a crate::state::ComAmazonawsEc2Amazonec2State,
+    region: &str,
     instance_id: &str,
 ) -> Result<&'a crate::state::InstanceRecord, crate::scaffolded::Scaffolded<E>> {
     // A value outside the instance id form names no instance in any account, so it is not
@@ -529,9 +530,8 @@ fn require_instance_with_volumes<'a, E>(
     if !crate::state::instance_id_is_well_formed(instance_id) {
         return Err(crate::scaffolded::Scaffolded::instance_id_could_not_be_unobfuscated());
     }
-    store
-        .instances
-        .get(instance_id)
+    // An instance of ANOTHER Region is not one this request can name.
+    crate::state::instance_record_in_region(store, region, instance_id)
         .ok_or_else(crate::scaffolded::Scaffolded::instance_id_could_not_be_unobfuscated)
 }
 

@@ -217,11 +217,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             SNAPSHOT_TAGGABLE_RESOURCE,
         };
 
-        // Nothing a snapshot reports is derived from the Region the request was signed for
-        // (it carries no ARN, and the Availability Zone belongs to a LOCAL snapshot, which is
-        // refused below), so `ctx` carries nothing this handler reads. The store is reached
-        // through the engine held on `self`.
-        let _ = ctx;
+        // An EBS snapshot is a regional resource: it is created in the Region this request
+        // was signed for, from a volume of that same Region.
+        let region = crate::state::request_region(ctx.parts());
 
         // "Only supported for volumes in Local Zones. If the source volume is not in a Local
         // Zone, omit this parameter" (`CreateSnapshotRequest$Location`). Every Region of this
@@ -265,7 +263,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // existence question (see `require_source_volume` below) — so nothing is created for
         // an id this account holds no volume for, and a caller that deleted the volume is
         // told the volume is gone rather than that its id cannot be read.
-        let volume = require_source_volume(&store, &input.volume_id)?;
+        let volume = require_source_volume(&store, &region, &input.volume_id)?;
         let volume_id = input.volume_id.clone();
         // Read off the SOURCE VOLUME: "size of the volume from which this snapshot was
         // created" (`Snapshot$VolumeSize`), "snapshots that are taken from encrypted volumes
@@ -303,6 +301,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let started_at = ::std::time::SystemTime::now();
         let snapshot_id = store.insert_snapshot(
+            &region,
             SnapshotView {
                 description: input.description.clone(),
                 tags: Some(requested_tags),
@@ -413,12 +412,19 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 /// looking it up again behind an unreachable branch.
 fn require_source_volume<'store, E>(
     store: &'store crate::state::ComAmazonawsEc2Amazonec2State,
+    region: &str,
     volume_id: &str,
 ) -> Result<&'store crate::state::VolumeRecord, crate::scaffolded::Scaffolded<E>> {
     if !crate::state::volume_id_is_readable(store, volume_id) {
         return Err(unresolvable_source_volume_id(volume_id));
     }
-    crate::state::require_held_volume(store, volume_id)
+    let volume = crate::state::require_held_volume(store, volume_id)?;
+    // A volume of ANOTHER Region is not one this request can name: it is as absent here as
+    // an id no volume ever carried.
+    if !crate::state::volume_record_is_in_region(volume, region) {
+        return Err(crate::state::invalid_volume_id_not_found(volume_id));
+    }
+    Ok(volume)
 }
 
 /// The refusal [`require_source_volume`] makes for a value it cannot READ as a volume id:

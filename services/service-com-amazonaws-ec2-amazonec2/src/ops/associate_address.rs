@@ -206,7 +206,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // id is refused before an unknown one, the way the service orders the two.
         let allocation_id = match (input.allocation_id.as_deref(), input.public_ip.as_deref()) {
             (Some(allocation_id), _) => {
-                require_known_address(&store, allocation_id)?;
+                require_known_address(&store, &region, allocation_id)?;
                 allocation_id.to_string()
             }
             (None, Some(public_ip)) => {
@@ -216,7 +216,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     )));
                 }
                 store
-                    .allocation_id_for_public_ip(public_ip)
+                    .allocation_id_for_public_ip_in_region(&region, public_ip)
                     .ok_or_else(|| invalid_address_not_found(public_ip))?
             }
             (None, None) => {
@@ -300,7 +300,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 if !network_interface_id_is_well_formed(network_interface_id) {
                     return Err(invalid_network_interface_id_malformed(network_interface_id));
                 }
-                if !store.network_interfaces.contains_key(network_interface_id) {
+                // An interface of ANOTHER Region is not one this request can name.
+                if !store
+                    .network_interfaces
+                    .get(network_interface_id)
+                    .is_some_and(|interface| {
+                        store.network_interface_is_in_region(interface, &region)
+                    })
+                {
                     return Err(invalid_network_interface_id_not_found(network_interface_id));
                 }
                 // "The ID of the instance that the address is associated with (if any)"

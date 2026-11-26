@@ -215,9 +215,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state, unresolvable_snapshot_id,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         let requested_ids: &[String] = input.snapshot_ids.as_deref().unwrap_or_default();
         let owner_ids: &[String] = input.owner_ids.as_deref().unwrap_or_default();
@@ -370,8 +370,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // implicit create volume permissions for the snapshots it owns, and every public one
         // is a snapshot every account may see — so a snapshot of the inventory is always one
         // the caller may see.
+        //
+        // A snapshot of ANOTHER Region is not one this request can name at all, so it is
+        // the not-found half too.
         if let Some(unresolvable) = requested_ids.iter().find(|snapshot_id| {
-            !store.snapshots.contains_key(snapshot_id.as_str())
+            !store.holds_snapshot_in_region(&region, snapshot_id.as_str())
                 && !direct_api.contains_key(snapshot_id.as_str())
                 && !catalogue.contains_key(snapshot_id.as_str())
         }) {
@@ -406,6 +409,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         for record in store.snapshots.values() {
             if budget.exhausted() {
                 break;
+            }
+            // The Region scope, asked before any filter: a snapshot of another Region is
+            // invisible to this request, so it is not a candidate at all.
+            if !record.is_in_region(&region) {
+                continue;
             }
             // The id and owner narrowings are read off the stored record, so a snapshot the
             // request did not ask about costs no projection and no comparison at all: the

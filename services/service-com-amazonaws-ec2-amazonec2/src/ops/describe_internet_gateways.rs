@@ -160,10 +160,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only, and nothing about an internet gateway is a
-        // fact of the Region (the modelled `InternetGateway` carries no Region or ARN
-        // member), so this operation reads none of it.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose internet gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "Checks whether you have the required permissions for the action, without actually
         // making the request, and provides an error response. If you have the required
@@ -256,7 +255,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // ask about an id's form: one code covers an id of any shape.
         if let Some(unknown) = requested
             .iter()
-            .find(|id| !store.internet_gateways.contains_key(id.as_str()))
+            .find(|id| !store.internet_gateway_is_in_region(id.as_str(), &region))
         {
             return Err(crate::state::invalid_internet_gateway_id_not_found(unknown));
         }
@@ -273,9 +272,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // which is also what bounds how long this holds the store's lock.
         let mut budget = MatchBudget::new(MAX_FILTER_MATCH_STEPS);
         let mut selected: Vec<&InternetGateway> = Vec::new();
-        for internet_gateway in store.internet_gateways.values() {
+        for (internet_gateway_id, internet_gateway) in &store.internet_gateways {
             if budget.exhausted() {
                 break;
+            }
+            // The Region scope, asked before any filter: a gateway of another Region is
+            // invisible to this request, so it is not a candidate at all.
+            if !store.internet_gateway_is_in_region(internet_gateway_id, &region) {
+                continue;
             }
             if !wanted.is_empty()
                 && !wanted.contains(

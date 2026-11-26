@@ -178,6 +178,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // what set those tags on what they provision. A request that reached here through
         // the emulator's in-process callback is one of those services, not the caller.
         let sets_aws_managed_tags = is_cross_service_request(ctx.parts());
+        // The Region this request was signed for: a regional resource of ANOTHER Region is
+        // not one it can name ([`crate::state::ComAmazonawsEc2Amazonec2State::resource_is_of_another_region`]).
+        let region = crate::state::request_region(ctx.parts());
 
         if input.resources.is_empty() {
             return Err(Scaffolded::missing_parameter(
@@ -258,6 +261,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // whatever kind of resource each names.
         let mut added_bytes: usize = 0;
         for resource_id in &resource_ids {
+            if store.resource_is_of_another_region(resource_id, &region) {
+                return Err(untaggable_resource_id(resource_id));
+            }
             let Some(tags) = store.resource_tags_mut(resource_id) else {
                 // The id names no resource this account holds: the refusal is the one the
                 // KIND the id names answers for a resource that does not exist.

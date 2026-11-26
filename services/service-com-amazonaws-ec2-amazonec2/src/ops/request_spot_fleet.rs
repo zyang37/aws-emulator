@@ -530,7 +530,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 .as_deref()
                 .filter(|key_name| !key_name.is_empty())
             {
-                if store.key_pair_id_for_name(key_name).is_none() {
+                if store.key_pair_id_for_name(&region, key_name).is_none() {
                     return Err(crate::state::invalid_key_pair_name_not_found(key_name));
                 }
             }

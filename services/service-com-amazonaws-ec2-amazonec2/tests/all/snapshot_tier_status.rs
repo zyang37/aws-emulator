@@ -831,6 +831,7 @@ fn pending_snapshot(engine: &Arc<engine::InMemoryEngine>, volume_id: &str) -> St
         ..Default::default()
     };
     store.insert_snapshot_completing_at(
+        REGION,
         view,
         std::time::SystemTime::now(),
         Instant::now() + POLL_DEADLINE,

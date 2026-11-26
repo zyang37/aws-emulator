@@ -142,11 +142,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state;
 
-        // `ctx` carries request metadata only, and nothing about an internet gateway is a
-        // fact of the Region (the modelled `InternetGateway` carries no Region or ARN
-        // member), so this operation reads none of it. The store is reached through the
-        // engine held on `self`.
-        let _ = ctx;
+        // An internet gateway is a regional resource: it is created in the Region this
+        // request was signed for, and only a request signed for that Region sees or names it.
+        let region = state::request_region(ctx.parts());
 
         // "The tags to assign to the internet gateway"
         // (`CreateInternetGatewayRequest$TagSpecifications`) — the shared reader refuses a
@@ -193,7 +191,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             return Err(state::dry_run_operation());
         }
 
-        let Some(internet_gateway_id) = store.insert_internet_gateway(tags) else {
+        let Some(internet_gateway_id) = store.insert_internet_gateway(&region, tags) else {
             // Unreachable: both bounds the insert enforces were asked above, and the store
             // is locked throughout. Answered rather than unwrapped, so a store at a ceiling
             // can only ever refuse.

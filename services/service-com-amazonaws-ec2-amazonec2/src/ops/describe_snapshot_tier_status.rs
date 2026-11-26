@@ -177,9 +177,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             max_results_below_published_minimum, page_from_cursor, require_service_state,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store is
-        // reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // Matching cost is filters x values x held values x snapshots of the inventory, and
         // the model bounds none of those, so the request-controlled factors are capped here
@@ -289,7 +289,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // `view_at`, not written, so this read changes nothing a later caller sees. An id
             // neither side holds a snapshot for is reported by nothing: a snapshot that has
             // left the inventory has no storage tier, and a removal takes its action with it.
+            // A snapshot of ANOTHER Region is invisible to this request.
             let snapshot = match store.snapshots.get(snapshot_id) {
+                Some(record) if !record.is_in_region(&region) => continue,
                 Some(record) => record.view_at(now),
                 None => match direct_api.get(snapshot_id) {
                     Some(snapshot) => snapshot.clone(),

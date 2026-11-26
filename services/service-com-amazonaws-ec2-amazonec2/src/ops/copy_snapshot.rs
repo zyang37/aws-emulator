@@ -18,11 +18,10 @@
 //!    [`crate::state::unresolvable_snapshot_id`] holds;
 //! 2. "The ID of the Region that contains the snapshot to be copied"
 //!    (`CopySnapshotRequest$SourceRegion`) has to name a Region of the account's partition,
-//!    so a value that names no Region is refused rather than copied from. It is VALIDATED
-//!    ONLY: a stored snapshot carries no Region member of its own
-//!    ([`crate::state::SnapshotRecord`]), so the source is resolved out of the account's one
-//!    snapshot store and `SourceRegion` takes no part in resolving it — this emulator holds
-//!    no per-Region snapshot store to read another Region's snapshots from;
+//!    so a value that names no Region is refused rather than copied from. It also SCOPES
+//!    the source: a stored snapshot records the Region it was created in
+//!    ([`crate::state::SnapshotRecord::region`]), so the source is the snapshot of that id
+//!    in `SourceRegion`, and the copy is created in the Region this call was signed for;
 //! 3. the copy is a snapshot in its own right: a fresh id and start time, the SOURCE's size
 //!    ("Creates an exact copy of an Amazon EBS snapshot"), the encryption state the source,
 //!    the request and the destination Region's encryption-by-default setting add up to, the
@@ -366,15 +365,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let state = require_service_state(&*self.engine)?;
         let mut store = state.lock();
 
-        // The copy's source is a snapshot of this account, which is keyed by snapshot id
-        // alone: a stored snapshot carries no Region member, so nothing about resolving one
-        // depends on a Region (see rule 2 in this module's docs). A snapshot the EBS DIRECT
-        // APIs hold is a snapshot of this account too — the two APIs describe one resource —
-        // so an id this store holds nothing under is resolved against that side before it is
-        // refused, with the same answer as a value that is not a snapshot id at all.
+        // The copy's source is a snapshot of this account IN `SourceRegion`: an EBS snapshot
+        // is a regional resource, so a snapshot of any other Region is not the one the
+        // request names, and is refused exactly as an id no snapshot ever carried is. A
+        // snapshot the EBS DIRECT APIs hold is a snapshot of this account too — the two APIs
+        // describe one resource — so an id this store holds nothing under is resolved against
+        // that side before it is refused, with the same answer as a value that is not a
+        // snapshot id at all.
         let source = store
             .snapshots
             .get(&input.source_snapshot_id)
+            .filter(|record| record.is_in_region(source_region))
             .map(|record| record.view.clone())
             .or_else(|| {
                 crate::state::direct_api_snapshot(
@@ -446,7 +447,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // makes it arbitrary and unique.
         let arbitrary_volume_id = store.next_id(VOLUME_ID_PREFIX);
         let started_at = ::std::time::SystemTime::now();
+        // The copy is created in the DESTINATION Region — the one this call was signed for.
         let snapshot_id = store.insert_snapshot(
+            &region,
             SnapshotView {
                 // "A description for the EBS snapshot" (`CopySnapshotRequest$Description`):
                 // the copy's own, which the request supplies — the source's description is

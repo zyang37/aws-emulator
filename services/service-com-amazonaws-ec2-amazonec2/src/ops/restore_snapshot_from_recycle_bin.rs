@@ -156,10 +156,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — a snapshot
-        // is named by id alone, so nothing here depends on the Region the request was signed
-        // for. The store is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
         use crate::state;
 
         let state_handle = state::require_service_state(&*self.engine)?;
@@ -186,7 +185,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // resource this call names — keeps the crate's two-way classification, the way
         // `ListVolumesInRecycleBin` does beside `RestoreVolumeFromRecycleBin`. The evidence
         // for the collapse is this issue's recorded unit, which asserts this code.
-        if !store.snapshots_in_recycle_bin.contains_key(&input.snapshot_id) {
+        // A recycled snapshot of ANOTHER Region is not one this request can name.
+        if store
+            .recycled_snapshot_in_region(&region, &input.snapshot_id)
+            .is_none()
+        {
             return Err(state::snapshot_id_not_in_recycle_bin(&input.snapshot_id));
         }
 

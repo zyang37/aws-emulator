@@ -164,9 +164,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_known_address, require_service_state,
         };
 
-        // An Elastic IP address is a resource of the account, reached by the id or the
-        // address the request names, so nothing here depends on the request's metadata.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The allocation ID. This parameter is required." (`$AllocationId`), and
         // `PublicIp` is "Deprecated." — the older way of naming the SAME address. So either
@@ -193,7 +193,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ) {
             (Some(allocation_id), _) => (
                 allocation_id.to_string(),
-                require_known_address(&store, allocation_id)?.clone(),
+                require_known_address(&store, &region, allocation_id)?.clone(),
             ),
             (None, Some(public_ip)) => {
                 if !is_ipv4_address(public_ip) {
@@ -202,9 +202,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     )));
                 }
                 let allocation_id = store
-                    .allocation_id_for_public_ip(public_ip)
+                    .allocation_id_for_public_ip_in_region(&region, public_ip)
                     .ok_or_else(|| invalid_address_not_found(public_ip))?;
-                let address = require_known_address(&store, &allocation_id)?.clone();
+                let address = require_known_address(&store, &region, &allocation_id)?.clone();
                 (allocation_id, address)
             }
             (None, None) => {

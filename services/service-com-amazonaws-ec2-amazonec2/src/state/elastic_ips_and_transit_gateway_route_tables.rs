@@ -3168,16 +3168,19 @@ pub fn is_ipv6_address(candidate: &str) -> bool {
 ///
 /// Answers the stored address, so a caller that resolves an id reads the record it resolved
 /// to rather than looking it up a second time.
+///
+/// Resolved within `region` only: an address of ANOTHER Region is not one a request signed
+/// for `region` can name, so it is the not-found half ([`ComAmazonawsEc2Amazonec2State::address_in_region`]).
 pub fn require_known_address<'store, E>(
     store: &'store ComAmazonawsEc2Amazonec2State,
+    region: &str,
     allocation_id: &str,
 ) -> Result<&'store Address, crate::scaffolded::Scaffolded<E>> {
     if !allocation_id_is_well_formed(allocation_id) {
         return Err(invalid_allocation_id_malformed(allocation_id));
     }
     store
-        .addresses
-        .get(allocation_id)
+        .address_in_region(region, allocation_id)
         .ok_or_else(|| invalid_allocation_id_not_found(allocation_id))
 }
 

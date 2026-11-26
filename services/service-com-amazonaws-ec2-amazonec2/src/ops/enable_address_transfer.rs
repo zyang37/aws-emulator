@@ -147,9 +147,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             AWS_ACCOUNT_ID_DIGITS,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The ID of the account that you want to transfer the Elastic IP address to"
         // (`EnableAddressTransferRequest$TransferAccountId`): an account id, which the model
@@ -190,7 +190,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 &allocation_id,
             ));
         }
-        if !store.addresses.contains_key(&allocation_id) {
+        if store.address_in_region(&region, &allocation_id).is_none() {
             return Err(Scaffolded::service_error(
                 crate::state::INVALID_ELASTIC_IP_ID_NOT_FOUND,
                 400,

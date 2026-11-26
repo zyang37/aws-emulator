@@ -889,14 +889,19 @@ pub fn invalid_nat_gateway_route_target_not_found<E>(nat_gateway_id: &str) -> Sc
 ///
 /// The ONE place every operation of the NAT gateway family resolves its gateway, so they
 /// cannot answer an id two ways.
+///
+/// Resolved within `region` only: a NAT gateway of ANOTHER Region is not one a request
+/// signed for `region` can name ([`ComAmazonawsEc2Amazonec2State::nat_gateway_is_in_region`]).
 pub fn require_known_nat_gateway<'store, E>(
     store: &'store ComAmazonawsEc2Amazonec2State,
+    region: &str,
     nat_gateway_id: &str,
 ) -> Result<&'store NatGateway, Scaffolded<E>> {
     require_well_formed_id(NAT_GATEWAY_ID_PREFIX, nat_gateway_id, NAT_GATEWAY_MALFORMED)?;
     store
         .nat_gateways
         .get(nat_gateway_id)
+        .filter(|gateway| store.nat_gateway_is_in_region(gateway, region))
         .ok_or_else(|| nat_gateway_not_found(nat_gateway_id))
 }
 

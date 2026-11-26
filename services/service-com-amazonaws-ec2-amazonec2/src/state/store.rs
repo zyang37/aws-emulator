@@ -2476,6 +2476,16 @@ pub struct ComAmazonawsEc2Amazonec2State {
     /// [`vpc_internet_path`] module for the attachment `AttachInternetGateway` records on
     /// one.
     pub internet_gateways: BTreeMap<String, InternetGateway>,
+    /// The Region each internet gateway was created in, by `InternetGatewayId`.
+    ///
+    /// An internet gateway is a REGIONAL resource, and one that is attached to no VPC has no
+    /// other fact to place it in a Region by — the modelled [`InternetGateway`] shape carries
+    /// no Region member — so the Region the creating request was signed for is held beside
+    /// the record, written by [`Self::insert_internet_gateway`] (the one writer) and taken back
+    /// out by [`Self::remove_internet_gateway`], so the map cannot outgrow the gateway store.
+    /// A gateway a writer stored without one is placed in the Region of the VPC it is
+    /// attached to ([`Self::internet_gateway_region`]).
+    pub internet_gateway_regions: BTreeMap<String, String>,
     /// Every EGRESS-ONLY internet gateway the account holds, by `EgressOnlyInternetGatewayId`,
     /// as the modelled [`crate::ops::types::EgressOnlyInternetGateway`] shape itself — so a
     /// member a writer sets round-trips through `DescribeEgressOnlyInternetGateways` without a
@@ -4216,6 +4226,7 @@ impl Default for ComAmazonawsEc2Amazonec2State {
             // one, so a fresh account holds none; a fresh account's route tables are exactly
             // the main table of every VPC `insert_vpc` stored.
             internet_gateways: BTreeMap::new(),
+            internet_gateway_regions: BTreeMap::new(),
             // Nor an egress-only internet gateway: its create is the only thing that makes
             // one, and no token names a gateway that create has not minted yet.
             egress_only_internet_gateways: BTreeMap::new(),

@@ -162,12 +162,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The ID of the internet gateway" and "the ID of the VPC": an id this account
         // holds no resource for is a refusal, not an attachment to nothing. The gateway is
         // resolved first, it being the resource the operation acts on.
-        if !store.internet_gateways.contains_key(&input.internet_gateway_id) {
+        // Both are resolved within this request's Region only: a gateway or a VPC of
+        // another Region is not one this request can name, so it is refused exactly as an
+        // id no resource ever carried is.
+        if !store.internet_gateway_is_in_region(&input.internet_gateway_id, &region) {
             return Err(state::invalid_internet_gateway_id_not_found(
                 &input.internet_gateway_id,
             ));
         }
-        if !store.vpcs.contains_key(&input.vpc_id) {
+        if !store.vpc_is_in_region(Some(input.vpc_id.as_str()), &region) {
             return Err(state::invalid_vpc_id_not_found(&input.vpc_id));
         }
 

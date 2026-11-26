@@ -132,9 +132,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state;
 
-        // Nothing about a key pair depends on the Region the request was signed for: the
-        // record carries no Region member and no ARN, so `ctx` is read for nothing here.
-        let _ = ctx;
+        // A key pair is a regional resource: the one this request can delete is one of the
+        // Region it was signed for, and a pair of another Region is not one it names.
+        let region = state::request_region(ctx.parts());
 
         // "The ID of the key pair" (`$KeyPairId`) and "the name of the key pair"
         // (`$KeyName`): which key pair this call is about, read through the ONE reading of
@@ -163,7 +163,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let state_handle = state::require_service_state(&*self.engine)?;
         let mut store = state_handle.lock();
 
-        let Some(key_pair_id) = store.key_pair_id_for_selector(selector)? else {
+        let Some(key_pair_id) = store.key_pair_id_for_selector(&region, selector)? else {
             // "Deletes the specified key pair, by removing the public key from Amazon EC2"
             // (`DeleteKeyPair`): EC2 holds no public key under what this request named, so
             // the account is ALREADY in the state the call asked for and the delete reports

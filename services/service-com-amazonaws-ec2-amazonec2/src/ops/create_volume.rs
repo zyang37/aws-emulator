@@ -490,9 +490,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let source_snapshot = match input.snapshot_id.as_deref() {
             None => None,
             Some(snapshot_id) => {
+                // A snapshot of ANOTHER Region is not one this request can restore from: a
+                // volume is created from a snapshot of its own Region only.
                 let held_here = store
-                    .snapshots
-                    .get(snapshot_id)
+                    .snapshot_in_region(&region, snapshot_id)
                     .map(|record| (record.view.volume_size, record.view.encrypted));
                 let resolved = match held_here {
                     Some(facts) => Some(facts),

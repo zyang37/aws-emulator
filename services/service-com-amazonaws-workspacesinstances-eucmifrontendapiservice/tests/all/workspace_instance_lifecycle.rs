@@ -150,7 +150,10 @@ pub(crate) fn seed_snapshot(engine: &Arc<engine::InMemoryEngine>, volume_size: i
     let store = ec2::state::service_state(&**engine)
         .expect("the in-memory engine carries the account's EC2 store");
     let mut store = store.lock();
+    // In the Region every fixture of these suites is signed for: an EBS snapshot is a
+    // regional resource, and a volume is restored only from a snapshot of its own Region.
     store.insert_snapshot(
+        DEFAULT_TEST_REGION,
         ec2::state::SnapshotView {
             volume_size: Some(volume_size),
             ..Default::default()

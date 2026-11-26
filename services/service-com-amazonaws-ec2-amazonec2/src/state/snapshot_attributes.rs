@@ -76,15 +76,19 @@ pub fn snapshot_is_public(snapshot: &SnapshotView, account: &str) -> bool {
 /// LOCK ORDER: called with this service's store already locked, and the direct-API read takes
 /// the EBS store second — the order every operation of this service keeps (see
 /// [`super::direct_api_snapshots`]).
+///
+/// A snapshot of this store is visible only to a request signed for the Region it is in
+/// (`region`): one of ANOTHER Region is as absent as an id no snapshot ever carried.
 pub fn visible_snapshot<Eng: Send + Sync + 'static>(
     store: &ComAmazonawsEc2Amazonec2State,
     engine: &Eng,
+    region: &str,
     snapshot_id: &str,
     now: Instant,
     observed: SystemTime,
 ) -> Option<SnapshotView> {
     let snapshot = if let Some(record) = store.snapshots.get(snapshot_id) {
-        Some(record.view_at(now))
+        record.is_in_region(region).then(|| record.view_at(now))
     } else if let Some(snapshot) = direct_api_snapshot(engine, snapshot_id, observed) {
         Some(snapshot)
     } else {

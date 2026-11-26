@@ -188,11 +188,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only, and this operation reads none of it: the
-        // snapshot is named by id and the setting that can block public sharing is an
-        // account-level field of the store. The store is reached through the engine held on
-        // `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The snapshot attribute to modify. Only volume creation permissions can be
         // modified": the one attribute this operation acts on, whether the request named it
@@ -228,7 +226,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // against the whole account-visible inventory ([`visible_snapshot`]) — a well-formed
         // id no side of it holds a snapshot for is the not-found cause, in the crate's one
         // wording for it.
-        let snapshot = visible_snapshot(&store, &*self.engine, &input.snapshot_id, now, observed)
+        let snapshot = visible_snapshot(&store, &*self.engine, &region, &input.snapshot_id, now, observed)
             .ok_or_else(|| invalid_snapshot_id_not_found(&input.snapshot_id))?;
 
         // "Adds or removes permission settings FOR THE SPECIFIED SNAPSHOT": the permissions of

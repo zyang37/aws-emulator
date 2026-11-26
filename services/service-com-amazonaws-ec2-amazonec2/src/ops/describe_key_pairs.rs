@@ -162,9 +162,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // "Amazon EC2 key pairs are specific to a Region": this request sees and names only
+        // the key pairs of the Region it was signed for.
+        let region = crate::state::request_region(ctx.parts());
 
         // "Checks whether you have the required permissions for the action, without actually
         // making the request" (`$DryRun`). Every caller of this emulator is permitted, so a
@@ -274,7 +274,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let wanted_ids: HashSet<&str> = requested_ids.iter().map(String::as_str).collect();
         if let Some(unknown) = requested_ids
             .iter()
-            .find(|id| !store.key_pairs.contains_key(id.as_str()))
+            .find(|id| store.key_pair_in_region(&region, id.as_str()).is_none())
         {
             return Err(crate::state::invalid_key_pair_id_not_found(unknown));
         }
@@ -284,6 +284,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             let stored_names: HashSet<&str> = store
                 .key_pairs
                 .values()
+                .filter(|record| record.is_in_region(&region))
                 .filter_map(|record| record.info.key_name.as_deref())
                 .collect();
             if let Some(unknown) = requested_names
@@ -311,7 +312,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Reported in `KeyPairId` order: the store is an ordered map, so its iteration order
         // already gives every caller the same stable order.
         let mut selected: Vec<KeyPairInfo> = Vec::new();
-        for record in store.key_pairs.values() {
+        for record in store
+            .key_pairs
+            .values()
+            .filter(|record| record.is_in_region(&region))
+        {
             if budget.exhausted() {
                 break;
             }

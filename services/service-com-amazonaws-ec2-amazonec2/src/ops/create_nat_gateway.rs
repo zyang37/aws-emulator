@@ -375,9 +375,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "This action creates a network interface in the specified subnet with a private IP
         // address from the IP address range of the subnet" (`CreateNatGateway`): a subnet
         // this account does not hold has no range to take one out of.
+        // A subnet of ANOTHER Region is not one this request can name: it is as absent here
+        // as an id no subnet ever carried, and a NAT gateway is created in this Region only.
         let subnet = store
             .subnets
             .get(subnet_id)
+            .filter(|subnet| store.vpc_is_in_region(subnet.vpc_id.as_deref(), &region))
             .ok_or_else(|| crate::state::invalid_subnet_id_not_found(subnet_id))?;
         let vpc_id = subnet.vpc_id.clone();
         let availability_zone = subnet.availability_zone.clone();
@@ -394,7 +397,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // `Resource.AlreadyAssociated` failure `NatGateway$FailureCode` itself names.
         let gateway_border_group = network_border_group_of_region(&region);
         for allocation_id in &allocation_ids {
-            let address = require_known_address(&store, allocation_id)?;
+            let address = require_known_address(&store, &region, allocation_id)?;
             if let Some(association_id) = address.association_id.as_deref() {
                 return Err(resource_already_associated(format!(
                     "The address with allocation ID '{allocation_id}' is already associated \

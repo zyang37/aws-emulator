@@ -246,11 +246,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state;
 
-        // `ctx` carries request metadata only, and nothing about an AMI is a fact of the
-        // Region the request was signed for (the modelled `Image` carries no Region member),
-        // so this operation reads none of it. The store is reached through the engine held on
-        // `self`.
-        let _ = ctx;
+        // The Region this request was signed for: the snapshots the AMI's devices restore
+        // from are snapshots of THIS Region — EBS snapshots are regional resources, so one of
+        // another Region is not one the request can name. Nothing else about an AMI here is a
+        // fact of the Region (the modelled `Image` carries no Region member).
+        let region = state::request_region(ctx.parts());
 
         // "A name for your AMI" (`Name`) is `@required` but modelled `clientOptional`, so a
         // request that left it out reaches this handler as an empty string rather than being
@@ -342,6 +342,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mappings = registered_mappings(
             &store,
             &*self.engine,
+            &region,
             input.block_device_mappings.as_deref().unwrap_or_default(),
         )?;
 
@@ -572,6 +573,7 @@ fn invalid_block_device_mapping(message: impl Into<String>) -> RegisterImageErro
 fn registered_mappings<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>(
     store: &crate::state::ComAmazonawsEc2Amazonec2State,
     engine: &Eng,
+    region: &str,
     requested: &[BlockDeviceMapping],
 ) -> Result<Vec<BlockDeviceMapping>, RegisterImageError> {
     use crate::state;
@@ -590,9 +592,9 @@ fn registered_mappings<Eng: ::std::marker::Send + ::std::marker::Sync + 'static>
                 // The snapshot is looked for on BOTH sides of the one snapshot resource this
                 // account has — this store and the snapshots the EBS direct APIs hold —
                 // which is where `DeleteSnapshot` resolves one too.
+                // A snapshot of ANOTHER Region is not one this request can name.
                 let held_here = store
-                    .snapshots
-                    .get(snapshot_id)
+                    .snapshot_in_region(region, snapshot_id)
                     .map(|record| (record.view.volume_size, record.view.encrypted));
                 let held_in_direct_api = match held_here {
                     Some(_) => None,

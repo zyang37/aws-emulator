@@ -139,7 +139,11 @@ impl ComAmazonawsEc2Amazonec2State {
     /// gateways or the bytes this one would hold would cross [`super::MAX_STORED_BYTES`]:
     /// both bounds are enforced here, so a writer that forgets to ask cannot grow the store
     /// without bound.
-    pub fn insert_internet_gateway(&mut self, tags: Vec<Tag>) -> Option<String> {
+    ///
+    /// `region` is the Region the gateway is created in — the Region the creating request
+    /// was signed for — recorded in [`Self::internet_gateway_regions`], so a request signed
+    /// for another Region neither sees nor names it.
+    pub fn insert_internet_gateway(&mut self, region: &str, tags: Vec<Tag>) -> Option<String> {
         let charged_bytes = internet_gateway_payload_bytes(&tags);
         if !self.has_internet_gateway_capacity() || self.would_exceed_stored_bytes(charged_bytes) {
             return None;
@@ -156,7 +160,35 @@ impl ComAmazonawsEc2Amazonec2State {
         self.add_stored_bytes(charged_bytes);
         self.internet_gateways
             .insert(internet_gateway_id.clone(), internet_gateway);
+        self.internet_gateway_regions
+            .insert(internet_gateway_id.clone(), region.to_string());
         Some(internet_gateway_id)
+    }
+
+    /// The Region the internet gateway `internet_gateway_id` names is in, or `None` when
+    /// this store holds no such gateway (or cannot place it in any Region).
+    ///
+    /// The Region recorded when it was created ([`Self::internet_gateway_regions`]); for a
+    /// gateway stored without one, the Region of the VPC it is attached to — a gateway
+    /// attaches only a VPC of its own Region, so the two can never disagree.
+    pub fn internet_gateway_region(&self, internet_gateway_id: &str) -> Option<&str> {
+        if let Some(region) = self.internet_gateway_regions.get(internet_gateway_id) {
+            return Some(region.as_str());
+        }
+        self.internet_gateways
+            .get(internet_gateway_id)?
+            .attachments
+            .iter()
+            .flatten()
+            .find_map(|attachment| attachment.vpc_id.as_deref())
+            .and_then(|vpc_id| self.vpc_region(vpc_id))
+    }
+
+    /// Whether the internet gateway `internet_gateway_id` names is one a request signed for
+    /// `region` can see or name. EC2 is reached through a regional endpoint, so a gateway of
+    /// another Region is as absent to this request as an id no gateway ever carried.
+    pub fn internet_gateway_is_in_region(&self, internet_gateway_id: &str, region: &str) -> bool {
+        self.internet_gateway_region(internet_gateway_id) == Some(region)
     }
 
     /// Remove the internet gateway `internet_gateway_id` names and answer it as it was last
@@ -171,6 +203,7 @@ impl ComAmazonawsEc2Amazonec2State {
     /// define, not the one its create happened to take.
     pub fn remove_internet_gateway(&mut self, internet_gateway_id: &str) -> Option<InternetGateway> {
         let internet_gateway = self.internet_gateways.remove(internet_gateway_id)?;
+        self.internet_gateway_regions.remove(internet_gateway_id);
         self.release_stored_bytes(internet_gateway_payload_bytes(
             internet_gateway.tags.as_deref().unwrap_or_default(),
         ));

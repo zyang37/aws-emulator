@@ -810,6 +810,9 @@ pub const IMPORT_SNAPSHOT_TASK_STATUS_MESSAGE_PENDING: &str = "pending";
 /// clock and never reported, so a wall-clock adjustment cannot move a task back to `active`.
 #[derive(Debug, Clone)]
 pub struct ImportSnapshotConversion {
+    /// The Region the import was started in, which is the Region the snapshot it makes is
+    /// created in.
+    pub region: String,
     /// When the import started, which its progress percentage is measured from.
     pub started_at: Instant,
     /// The instant from which the snapshot this import makes is due to exist. Before it,
@@ -842,10 +845,16 @@ impl ComAmazonawsEc2Amazonec2State {
     /// without an import running behind it — one written directly in a terminal state has
     /// nothing left for the clock to do — and only the operation that starts an import knows
     /// that it did.
-    pub fn start_import_snapshot_conversion(&mut self, import_task_id: &str, now: Instant) {
+    pub fn start_import_snapshot_conversion(
+        &mut self,
+        import_task_id: &str,
+        region: &str,
+        now: Instant,
+    ) {
         self.import_snapshot_conversions.insert(
             import_task_id.to_string(),
             ImportSnapshotConversion {
+                region: region.to_string(),
                 started_at: now,
                 snapshot_due_at: now + TRANSITION_DELAY,
                 completed_at: None,
@@ -1000,8 +1009,18 @@ impl ComAmazonawsEc2Amazonec2State {
                 .get(&import_task_id)
                 .map_or(now, |conversion| conversion.snapshot_due_at);
             let snapshot_completed_at = snapshot_due_at + TRANSITION_DELAY;
-            let snapshot_id =
-                self.insert_snapshot_completing_at(view, SystemTime::now(), snapshot_completed_at);
+            // The imported snapshot is created in the Region the import was started in.
+            let region = self
+                .import_snapshot_conversions
+                .get(&import_task_id)
+                .map(|conversion| conversion.region.clone())
+                .unwrap_or_default();
+            let snapshot_id = self.insert_snapshot_completing_at(
+                &region,
+                view,
+                SystemTime::now(),
+                snapshot_completed_at,
+            );
             if let Some(detail) = self
                 .import_snapshot_tasks
                 .get_mut(&import_task_id)

@@ -150,9 +150,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             MAX_PAGE_SIZE, MAX_RESOURCE_IDS,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "[EC2-VPC] The allocation IDs"
         // (`DescribeAddressesAttributeRequest$AllocationIds`): the one way a request narrows
@@ -243,6 +243,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .filter(|allocation_id| {
                 narrowed_to.is_empty() || narrowed_to.contains(allocation_id.as_str())
             })
+            // The Region scope: an address of another Region is invisible to this request.
+            .filter(|allocation_id| store.address_in_region(&region, allocation_id).is_some())
             .filter_map(|allocation_id| {
                 store
                     .address_attribute_view(allocation_id)

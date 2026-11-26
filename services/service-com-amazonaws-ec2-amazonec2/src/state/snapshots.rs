@@ -194,17 +194,35 @@ pub struct SnapshotRecord {
     /// reported timestamp has to be a wall-clock one, while the comparison that decides
     /// whether the move is due must not be.
     pub completion_time: SystemTime,
+    /// The Region the snapshot is in: the Region the request that created it was signed
+    /// for (for a copy, the destination Region the copy was made in). An EBS snapshot is a
+    /// REGIONAL resource with no Availability Zone of its own — unlike a volume, whose
+    /// Region is its zone's — and the modelled [`SnapshotView`] carries no Region member, so
+    /// it is held beside the view. A request signed for another Region neither sees nor
+    /// names the snapshot.
+    pub region: String,
 }
 
 impl SnapshotRecord {
-    /// A snapshot this store has just started: `pending`, reaching `completed` at
-    /// `completed_at`.
-    pub fn started(view: SnapshotView, completed_at: Instant, completion_time: SystemTime) -> Self {
+    /// A snapshot this store has just started in `region`: `pending`, reaching `completed`
+    /// at `completed_at`.
+    pub fn started(
+        region: String,
+        view: SnapshotView,
+        completed_at: Instant,
+        completion_time: SystemTime,
+    ) -> Self {
         Self {
             view,
             completed_at,
             completion_time,
+            region,
         }
+    }
+
+    /// Whether this snapshot is one a request signed for `region` can see or name.
+    pub fn is_in_region(&self, region: &str) -> bool {
+        self.region == region
     }
 
     /// The snapshot's `SnapshotState` at `now`: `pending` until the clock-owed move falls
@@ -339,8 +357,20 @@ impl ComAmazonawsEc2Amazonec2State {
     ///
     /// The caller-chosen bytes the record retains are charged against the store's budget
     /// here, so no path can store them uncharged.
-    pub fn insert_snapshot(&mut self, view: SnapshotView, started_at: SystemTime) -> String {
-        self.insert_snapshot_completing_at(view, started_at, Instant::now() + TRANSITION_DELAY)
+    ///
+    /// `region` is the Region the snapshot is created in ([`SnapshotRecord::region`]).
+    pub fn insert_snapshot(
+        &mut self,
+        region: &str,
+        view: SnapshotView,
+        started_at: SystemTime,
+    ) -> String {
+        self.insert_snapshot_completing_at(
+            region,
+            view,
+            started_at,
+            Instant::now() + TRANSITION_DELAY,
+        )
     }
 
     /// [`Self::insert_snapshot`] with the instant the `pending` -> `completed` move falls
@@ -354,6 +384,7 @@ impl ComAmazonawsEc2Amazonec2State {
     /// reported `completed` never carries one in the future.
     pub fn insert_snapshot_completing_at(
         &mut self,
+        region: &str,
         mut view: SnapshotView,
         started_at: SystemTime,
         completed_at: Instant,
@@ -393,7 +424,7 @@ impl ComAmazonawsEc2Amazonec2State {
         let completion_time = started_at.checked_add(still_to_run).unwrap_or(started_at);
         self.snapshots.insert(
             snapshot_id.clone(),
-            SnapshotRecord::started(view, completed_at, completion_time),
+            SnapshotRecord::started(region.to_string(), view, completed_at, completion_time),
         );
         snapshot_id
     }

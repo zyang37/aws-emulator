@@ -168,7 +168,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             MAX_RESOURCE_IDS, MAX_TAGS_PER_DELETE_REQUEST, RESERVED_TAG_PREFIX,
         };
 
-        let _ = ctx;
+        // The Region this request was signed for: a regional resource of ANOTHER Region is
+        // not one it can name ([`crate::state::ComAmazonawsEc2Amazonec2State::resource_is_of_another_region`]).
+        let region = crate::state::request_region(ctx.parts());
 
         if input.resources.is_empty() {
             return Err(Scaffolded::missing_parameter(
@@ -255,7 +257,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Every id is resolved BEFORE a single tag is removed: a request naming one id
         // this account holds no resource for leaves the tags of the others alone.
         for resource_id in &resource_ids {
-            if store.resource_tags_mut(resource_id).is_none() {
+            if store.resource_is_of_another_region(resource_id, &region)
+                || store.resource_tags_mut(resource_id).is_none()
+            {
                 // The id names no resource this account holds: the refusal is the one the
                 // KIND the id names answers for a resource that does not exist.
                 return Err(untaggable_resource_id(resource_id));

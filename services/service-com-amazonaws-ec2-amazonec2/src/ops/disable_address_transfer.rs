@@ -135,9 +135,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::scaffolded::Scaffolded;
         use crate::state::{address_transfer_not_available, require_service_state};
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = require_service_state(&*self.engine)?;
         let mut store = state.lock();
@@ -160,7 +160,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 &allocation_id,
             ));
         }
-        if !store.addresses.contains_key(&allocation_id) {
+        if store.address_in_region(&region, &allocation_id).is_none() {
             return Err(crate::scaffolded::Scaffolded::service_error(
                 crate::state::INVALID_ELASTIC_IP_ID_NOT_FOUND,
                 400,

@@ -156,10 +156,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state,
         };
 
-        // Nothing this call decides is a fact of the Region the request was signed for: the
-        // addresses it takes off the gateway are the gateway's own, so `ctx` carries nothing
-        // this handler reads.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose NAT gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The private IPv4 addresses you want to unassign" (`$PrivateIpAddresses`,
         // required): a call naming none would unassign nothing at all. The member is
@@ -210,7 +209,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // gateway as it stands NOW.
         store.materialize_due_transitions();
 
-        let gateway = require_known_nat_gateway(&store, &input.nat_gateway_id)?;
+        let gateway = require_known_nat_gateway(&store, &region, &input.nat_gateway_id)?;
         let gateway_state = gateway.state.clone().unwrap_or_default();
         let connectivity = gateway
             .connectivity_type
