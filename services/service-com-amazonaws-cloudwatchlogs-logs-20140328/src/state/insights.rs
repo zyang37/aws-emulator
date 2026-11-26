@@ -518,6 +518,7 @@ pub fn prepare(store: &State, query: &QueryRecord) -> Prepared {
     let groups = match &plan {
         Plan::Pipeline { stages, .. } => resolve_groups(
             store,
+            &query.region,
             &pipeline::source_selectors(stages),
             &query.log_group_names,
             &budget,
@@ -526,7 +527,7 @@ pub fn prepare(store: &State, query: &QueryRecord) -> Prepared {
         // it names is what the statement reads — a clause naming a log group this account
         // does not hold reads no events rather than falling back to the request's members.
         Plan::Sql(parsed) => match sql::from_clause_groups(parsed) {
-            Ok(selectors) => selected_groups(store, &selectors, &budget),
+            Ok(selectors) => selected_groups(store, &query.region, &selectors, &budget),
             Err(failure) => return unrunnable(failure.reason),
         },
         Plan::Unrunnable(_) => Vec::new(),
@@ -676,7 +677,7 @@ pub fn scan(store: &State, groups: &[String], query: &QueryRecord, budget: &Budg
         std::collections::BinaryHeap::new();
     let mut groups_read = 0usize;
     for name in groups {
-        let Some(group) = store.log_groups.get(name) else {
+        let Some(group) = store.log_group(&query.region, name) else {
             continue;
         };
         groups_read = groups_read.saturating_add(1);
@@ -944,10 +945,13 @@ impl PointerMiss {
 /// It is the same record a query reads that event as ([`record_of`]), so a field a query's row
 /// reports and the same field of the whole record carry one value, and the record's `@ptr` is
 /// the pointer it was reached by. Reading it changes nothing a later caller sees.
-pub fn pointed_record(store: &State, pointer: &LogRecordPointer) -> Result<Record, PointerMiss> {
+pub fn pointed_record(
+    store: &State,
+    region: &str,
+    pointer: &LogRecordPointer,
+) -> Result<Record, PointerMiss> {
     let group = store
-        .log_groups
-        .get(&pointer.log_group_name)
+        .log_group(region, &pointer.log_group_name)
         .ok_or(PointerMiss::LogGroup)?;
     let stream = group
         .streams
@@ -1005,6 +1009,7 @@ pub fn result_set_record(store: &State, pointer: &str) -> Option<Record> {
 /// (`StartQuery$logGroupIdentifiers`).
 pub fn resolve_groups(
     store: &State,
+    region: &str,
     selected: &[GroupSelector],
     fallback: &[String],
     budget: &Budget,
@@ -1016,9 +1021,9 @@ pub fn resolve_groups(
     // query reads the log groups the START resolved: only a SQL query names the log groups
     // to read in its query string instead of in the request, so for every other language the
     // request's own members are what the query was started over.
-    let names: Vec<String> = selected_groups(store, selected, budget)
+    let names: Vec<String> = selected_groups(store, region, selected, budget)
         .into_iter()
-        .filter(|name| store.log_groups.contains_key(name))
+        .filter(|name| store.has_log_group(region, name))
         .collect();
     if names.is_empty() {
         return fallback.to_vec();
@@ -1037,6 +1042,7 @@ pub fn resolve_groups(
 /// the wall-clock deadline bound this read as well.
 pub fn selected_groups(
     store: &State,
+    region: &str,
     selected: &[GroupSelector],
     budget: &Budget,
 ) -> Vec<String> {
@@ -1054,7 +1060,7 @@ pub fn selected_groups(
                 }
             }
             GroupSelector::NamePrefix(prefix) => {
-                for name in store.log_groups.keys() {
+                for name in store.log_groups_in(region).map(|group| &group.name) {
                     // Every log group this account holds is examined for one prefix, so each
                     // one examined is work the caller's query pays for.
                     if names.len() >= super::MAX_QUERY_LOG_GROUPS || !budget.tick() {

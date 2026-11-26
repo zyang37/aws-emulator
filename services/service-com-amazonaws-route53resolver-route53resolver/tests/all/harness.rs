@@ -357,13 +357,10 @@ impl Emulator {
         let state = logs::state::service_state(&*self.engine)
             .expect("the in-memory engine carries the account's CloudWatch Logs store");
         let mut store = state.lock();
-        if store.log_groups.contains_key(group) {
+        if store.has_log_group(region, group) {
             return;
         }
-        store.log_groups.insert(
-            group.to_string(),
-            logs::state::LogGroupRecord::new(region, group, 0),
-        );
+        store.insert_log_group(logs::state::LogGroupRecord::new(region, group, 0));
     }
 
     /// Put one Kinesis data stream into the account's own Amazon Kinesis store,

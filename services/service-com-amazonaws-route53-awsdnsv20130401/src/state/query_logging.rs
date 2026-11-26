@@ -46,9 +46,10 @@ pub fn holds_log_group<Eng: Send + Sync + 'static>(engine: &Eng, arn: &str) -> b
     let Some(state) = logs_state::service_state(engine) else {
         return false;
     };
-    let name = logs_state::log_group_name_from_identifier(arn);
+    // The group is resolved in the Region its ARN names: a log group belongs to the Region
+    // it was created in.
     let store = state.lock();
-    store.log_groups.contains_key(name)
+    store.log_group_by_arn(arn).is_some()
 }
 
 /// The modelled `NoSuchCloudWatchLogsLogGroup` (HTTP 404) for an ARN that names no

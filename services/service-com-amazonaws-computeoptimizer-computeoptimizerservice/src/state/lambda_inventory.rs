@@ -165,7 +165,7 @@ pub fn analysed_functions<Eng: Send + Sync + 'static>(
             }
             reported_memory.insert(
                 candidate.log_group.clone(),
-                run_reports_in(&log_store, &candidate.log_group, oldest, now),
+                run_reports_in(&log_store, region, &candidate.log_group, oldest, now),
             );
         }
     }
@@ -430,12 +430,15 @@ impl Interval {
 /// on a cheap test before anything parses it ([`reported_memory_mb`]).
 fn run_reports_in(
     reports: &logs::state::ComAmazonawsCloudwatchlogsLogs20140328State,
+    region: &str,
     group_name: &str,
     oldest: f64,
     now: f64,
 ) -> BTreeMap<String, Vec<MemoryReport>> {
     let mut by_version: BTreeMap<String, Vec<MemoryReport>> = BTreeMap::new();
-    let Some(group) = reports.log_groups.get(group_name) else {
+    // A function logs to the group of that name in its own Region, which is the Region this
+    // analysis runs at.
+    let Some(group) = reports.log_group(region, group_name) else {
         return by_version;
     };
     let mut examined = 0_usize;

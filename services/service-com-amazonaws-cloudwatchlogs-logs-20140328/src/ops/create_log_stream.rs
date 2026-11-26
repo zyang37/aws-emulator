@@ -174,7 +174,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
         let mut store = state.lock();
 
-        let Some(group) = store.log_groups.get_mut(&input.log_group_name) else {
+        let Some(group) = store.log_group_mut(&region, &input.log_group_name) else {
             return Err(CreateLogStreamErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

@@ -153,8 +153,7 @@ async fn run<Eng: Send + Sync + 'static>(
         // A group that is no longer there exports nothing — there are no events left to
         // select — which is an export of an empty selection and not an export left undone.
         let objects: Vec<(String, Vec<u8>)> = store
-            .log_groups
-            .get(&task.log_group_name)
+            .log_group(&task.region, &task.log_group_name)
             .into_iter()
             .flat_map(|group| group.streams.values())
             .filter(|stream| {

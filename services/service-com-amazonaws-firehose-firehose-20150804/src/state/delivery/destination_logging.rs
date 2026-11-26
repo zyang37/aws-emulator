@@ -223,7 +223,7 @@ pub fn report_events<Eng: Send + Sync + 'static>(
     let mut store = state.lock();
     for report in events {
         let now_ms = logs::now_ms();
-        if !store.log_groups.contains_key(&report.logging.log_group)
+        if !store.has_log_group(region, &report.logging.log_group)
             && store.log_groups.len() >= logs::MAX_LOG_GROUPS
         {
             ::tracing::warn!(
@@ -236,23 +236,20 @@ pub fn report_events<Eng: Send + Sync + 'static>(
         // a policy masks what is ingested into the group, by whichever path the events
         // arrive.
         let data_identifiers = store
-            .log_groups
-            .get(&report.logging.log_group)
+            .log_group(region, &report.logging.log_group)
             .map(|group| store.data_protection_identifiers_for(group))
             .unwrap_or_default();
         let message = report.message;
         // The customer managed key the destination group is associated with, under which the
         // data it takes in is encrypted — by whichever path the events arrive.
         let ingest_kms_key_id = store
-            .log_groups
-            .get(&report.logging.log_group)
+            .log_group(region, &report.logging.log_group)
             .and_then(|group| group.kms_key_id.clone());
         // The transformer in force for the destination group transforms what that group takes
         // in — by whichever path the events arrive — so a reported event is stored with the
         // fields that pipeline produced from it, like any other ingested event.
         let transformer = store
-            .log_groups
-            .get(&report.logging.log_group)
+            .log_group(region, &report.logging.log_group)
             .map(|group| logs::active_transformer::pipeline(&store, group))
             .unwrap_or_default();
         let event = logs::StoredEvent {
@@ -266,7 +263,7 @@ pub fn report_events<Eng: Send + Sync + 'static>(
         };
         let group = store
             .log_groups
-            .entry(report.logging.log_group.clone())
+            .entry(logs::RegionalKey::new(region, &report.logging.log_group))
             .or_insert_with(|| logs::LogGroupRecord::new(region, &report.logging.log_group, now_ms));
         if !group.streams.contains_key(&report.logging.log_stream)
             && group.streams.len() >= logs::MAX_STREAMS_PER_GROUP

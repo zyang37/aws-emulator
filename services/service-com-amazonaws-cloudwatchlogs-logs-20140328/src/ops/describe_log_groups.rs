@@ -250,8 +250,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DescribeLogGroupsError::from(
@@ -392,10 +393,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // each select a known set of groups instead, which the walk below reaches directly.
         let pattern_search = input.log_group_name_pattern.is_some();
 
-        // The account's log groups in the ASCII name order a listing reports them in ("The
-        // results are ASCII-sorted by log group name"); the store is keyed by name, so
-        // iteration is already that order, and it is the order the walk takes them in.
-        let scanned: Vec<&crate::state::LogGroupRecord> = store.log_groups.values().collect();
+        // The log groups of the Region this request is addressed to, in the ASCII name order a
+        // listing reports them in ("The results are ASCII-sorted by log group name"); the store
+        // is keyed by Region and then name, so one Region's iteration is already that order, and
+        // it is the order the walk takes them in.
+        let scanned: Vec<&crate::state::LogGroupRecord> = store.log_groups_in(&region).collect();
 
         // Where this page starts: just past the group the inbound token left off at.
         let from = match &cursor {

@@ -229,10 +229,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; a configuration is reported under the ARN
-        // its log group is stored with, so this operation reads nothing from the request
-        // beyond its input.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let invalid = |message: String| {
             ListSyslogConfigurationsError::from(
@@ -278,7 +277,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let wanted_group = match input.log_group_identifier.as_deref() {
             Some(identifier) => {
                 let name = crate::state::log_group_name_from_identifier(identifier);
-                if !store.log_groups.contains_key(name) {
+                if !store.has_log_group(&region, name) {
                     return Err(
                         ListSyslogConfigurationsErrorModeled::ResourceNotFoundException(
                             ResourceNotFoundException {
@@ -302,8 +301,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // resource this service holds, so one with no configuration is an empty page
         // rather than a missing resource.
         let matching: Vec<Selected<'_>> = store
-            .log_groups
-            .values()
+            .log_groups_in(&region)
             .filter(|group| wanted_group.is_none_or(|name| group.name == name))
             .flat_map(|group| {
                 group

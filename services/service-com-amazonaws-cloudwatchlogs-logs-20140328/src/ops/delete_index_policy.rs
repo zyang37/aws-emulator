@@ -130,9 +130,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; the policy this call removes belongs to the
-        // log group `input` names.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DeleteIndexPolicyError::from(
@@ -162,8 +162,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A log group the account does not hold is refused the way this surface words a
         // missing group ([`crate::state::INDEX_POLICY_LOG_GROUP_NOT_FOUND_MESSAGE`]).
         let group = store
-            .log_groups
-            .get_mut(&log_group_name)
+            .log_group_mut(&region, &log_group_name)
             .ok_or_else(|| not_found(crate::state::INDEX_POLICY_LOG_GROUP_NOT_FOUND_MESSAGE))?;
 
         // "Deletes a log-group level field index policy that was applied to a single log

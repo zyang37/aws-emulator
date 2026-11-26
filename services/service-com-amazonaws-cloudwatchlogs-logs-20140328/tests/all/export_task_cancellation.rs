@@ -479,7 +479,15 @@ fn seed_failed_task(logs: &Logs, group: &str) -> String {
         .state::<ComAmazonawsCloudwatchlogsLogs20140328State>();
     let mut store = state.lock();
     let created = now_ms() - 60 * 1_000;
-    let mut record = ExportTaskRecord::new(&id, group, created - 1_000, created, "export-bucket", created);
+    let mut record = ExportTaskRecord::new(
+        &id,
+        crate::harness::REGION,
+        group,
+        created - 1_000,
+        created,
+        "export-bucket",
+        created,
+    );
     record.status_code = EXPORT_TASK_STATUS_FAILED.to_string();
     record.status_message = Some(SEEDED_FAILURE_REASON.to_string());
     record.completion_time_ms = Some(created + 1_000);

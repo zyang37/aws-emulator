@@ -480,6 +480,7 @@ impl State {
             let (run_names, run_identifiers) = run_log_groups(&record);
             let mut query = super::QueryRecord::new(
                 &query_id,
+                &scheduled_query_region(&record),
                 &record.query_language,
                 &record.query_string,
                 run_names,
@@ -551,6 +552,15 @@ impl State {
 /// ([`super::QueryRecord::log_group_identifiers`]). A
 /// query that names none leaves them to its own query string, exactly as a started query whose
 /// `SOURCE` command selects them does.
+/// The Region one run of `record` reads its log groups in: the Region the scheduled query was
+/// created in, which its own ARN carries ([`super::scheduled_query_arn`]) — a log group
+/// belongs to the Region it was created in, so a query never reads another Region's groups.
+fn scheduled_query_region(record: &ScheduledQueryRecord) -> String {
+    super::arn_region(&record.arn)
+        .unwrap_or(super::DEFAULT_REGION)
+        .to_string()
+}
+
 fn run_log_groups(record: &ScheduledQueryRecord) -> (Vec<String>, Vec<String>) {
     let mut names: Vec<String> = Vec::with_capacity(record.log_group_identifiers.len());
     let mut named_by: Vec<String> = Vec::with_capacity(record.log_group_identifiers.len());

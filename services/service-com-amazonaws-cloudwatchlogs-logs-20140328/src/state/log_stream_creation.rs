@@ -143,7 +143,7 @@ pub fn serve_log_stream_creation<Eng: Send + Sync + 'static>(
         return Ok(());
     };
     let store = state.lock();
-    if !store.log_groups.contains_key(log_group) {
+    if !store.has_log_group(region, log_group) {
         // The sentence `CreateLogStream` itself refuses a group this account does not hold
         // with, so the driver is told exactly what its own call would have been told.
         return Err(StreamCreationRefusal::NotFound {

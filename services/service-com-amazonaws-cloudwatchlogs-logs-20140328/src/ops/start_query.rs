@@ -675,7 +675,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             for selector in &selectors {
                 if let crate::state::insights::GroupSelector::Name(identifier) = selector {
                     let name = crate::state::log_group_name_from_identifier(identifier);
-                    if !store.log_groups.contains_key(name) {
+                    if !store.has_log_group(&region, name) {
                         return Err(log_group_not_found(name));
                     }
                 }
@@ -686,11 +686,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // statement cannot buy an unbounded resolution here either.
             let selected: Vec<String> = crate::state::insights::selected_groups(
                 &store,
+                &region,
                 &selectors,
                 &crate::state::insights::Budget::new(),
             )
             .into_iter()
-            .filter(|name| store.log_groups.contains_key(name))
+            .filter(|name| store.has_log_group(&region, name))
             .collect();
             // The statement's own source clause SELECTS the groups rather than naming an
             // identifier for each, so each selected group is identified by its own name.
@@ -720,7 +721,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             let mut named_by: Vec<String> = Vec::with_capacity(identifiers.len());
             for identifier in &identifiers {
                 let name = crate::state::log_group_name_from_identifier(identifier).to_string();
-                if !store.log_groups.contains_key(&name) {
+                if !store.has_log_group(&region, &name) {
                     return Err(log_group_not_found(&name));
                 }
                 if !names.contains(&name) {
@@ -736,7 +737,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // the log group's own property (`CreateLogGroup$logGroupClass`), so the rule is applied
         // where the named groups are resolved against state.
         if query_language != crate::state::DEFAULT_QUERY_LANGUAGE
-            && crate::state::query_admission::spans_two_log_classes(&store, &log_group_names)
+            && crate::state::query_admission::spans_two_log_classes(
+                &store,
+                &region,
+                &log_group_names,
+            )
         {
             return Err(invalid_parameter(
                 crate::state::query_admission::mixed_log_class_refusal(),
@@ -751,6 +756,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // leaves `DescribeQueries` nothing to report for the refused call.
         if crate::state::query_admission::window_ends_before_a_group_existed(
             &store,
+            &region,
             &log_group_names,
             input.end_time,
         ) {
@@ -806,6 +812,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let query_id = crate::state::mint_query_id(store.take_query_seq());
         let mut record = crate::state::QueryRecord::new(
             &query_id,
+            &region,
             &query_language,
             &input.query_string,
             log_group_names,

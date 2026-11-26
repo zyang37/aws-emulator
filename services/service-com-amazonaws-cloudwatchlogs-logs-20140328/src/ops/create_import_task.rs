@@ -325,7 +325,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // refused with the quota-shaped error this operation models, before anything is
         // minted. An import delivering into a group that already stands needs no new one and
         // is not held to it.
-        let destination_stands = store.log_groups.contains_key(&destination_name);
+        let destination_stands = store.has_log_group(&region, &destination_name);
         if !destination_stands && store.log_groups.len() >= crate::state::MAX_LOG_GROUPS {
             return Err(CreateImportTaskErrorModeled::ThrottlingException(
                 ThrottlingException {
@@ -336,7 +336,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         let destination = store
             .log_groups
-            .entry(destination_name.clone())
+            .entry(crate::state::RegionalKey::new(&region, &destination_name))
             .or_insert_with(|| crate::state::LogGroupRecord::new(&region, &destination_name, now));
         let destination_arn = destination.log_group_arn.clone();
 

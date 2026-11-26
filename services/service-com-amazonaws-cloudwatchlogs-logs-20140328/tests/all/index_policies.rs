@@ -137,8 +137,7 @@ pub(crate) fn seed_data_sources(logs: &Logs, group: &str, sources: &[(&str, &str
         .state::<ComAmazonawsCloudwatchlogsLogs20140328State>();
     let mut store = state.lock();
     let record = store
-        .log_groups
-        .get_mut(group)
+        .log_group_mut(crate::harness::REGION, group)
         .unwrap_or_else(|| panic!("case {group}: the log group must be stored"));
     record.data_sources = sources
         .iter()

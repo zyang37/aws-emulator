@@ -349,11 +349,15 @@ fn schedule_timezone(timezone: Option<&str>) -> ::chrono_tz::Tz {
 /// service states for a log group the account does not hold
 /// ([`super::query_admission::log_group_not_found_refusal`]), so a scheduled query's missing log
 /// group reads exactly like a started query's.
-pub fn unheld_log_group_refusal(store: &State, identifiers: &[String]) -> Option<String> {
+pub fn unheld_log_group_refusal(
+    store: &State,
+    region: &str,
+    identifiers: &[String],
+) -> Option<String> {
     identifiers
         .iter()
         .map(|identifier| super::log_group_name_from_identifier(identifier))
-        .find(|name| !store.log_groups.contains_key(*name))
+        .find(|name| !store.has_log_group(region, name))
         .map(super::query_admission::log_group_not_found_refusal)
 }
 

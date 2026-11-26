@@ -153,8 +153,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation needs none of it.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             DeleteDataProtectionPolicyError::from(
@@ -181,7 +182,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
         };
 
-        let group = store.log_groups.get_mut(&log_group_name).ok_or_else(|| {
+        let group = store.log_group_mut(&region, &log_group_name).ok_or_else(|| {
             // The log group the policy would be attached to is resolved by the same key the
             // policy is kept under — the group the request named and the account that would
             // own it — so a group the account does not hold is refused with the sentence the

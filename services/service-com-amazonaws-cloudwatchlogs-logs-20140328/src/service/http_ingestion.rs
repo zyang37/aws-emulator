@@ -52,9 +52,7 @@
 use ::aws_smithy_runtime_api::http::{Request as RtRequest, Response as RtResponse};
 use ::service_com_amazonaws_iam_awsidentitymanagementv20100508::state as iam_store;
 use ::service_common::jwt::BEARER_SCHEME;
-use ::smithy_server_runtime::{
-    http, BoxFuture, ErasedOperation, Operation, OperationContext, Service,
-};
+use ::smithy_server_runtime::{http, BoxFuture, ErasedOperation, OperationContext, Service};
 use ::std::sync::Arc;
 
 use crate::state::http_ingestion::{self as ingestion, Endpoint, Record};
@@ -200,20 +198,55 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
             .map(|user| user.arn.clone())
     }
 
-    /// Whether the log group `log_group` has bearer token authentication enabled, which is
-    /// what makes it a destination these endpoints ingest into.
+    /// The Region a request to these endpoints is addressed to, which is the Region whose log
+    /// group `log_group` it ingests into: a log group belongs to the Region it was created in.
+    ///
+    /// A bearer-token request carries no SigV4 credential scope, so the Region is read off what
+    /// the request DOES carry, in this order: a credential scope, when it has one anyway; the
+    /// Region its `Host` names (`logs.<region>.amazonaws.com`, the endpoint AWS serves these
+    /// paths at, [`host_region`]); and otherwise — an address that names no Region, as this
+    /// emulator's own does — the one Region holding a group of that name, or
+    /// [`crate::state::DEFAULT_REGION`] when none or several do.
+    fn ingestion_region(
+        &self,
+        ctx: &OperationContext<'_>,
+        req: &RtRequest,
+        log_group: &str,
+    ) -> String {
+        if let Some(scope) = emulator_server::sigv4_credential_scope(&ctx.parts().headers) {
+            return scope.region;
+        }
+        if let Some(region) = req.headers().get("host").and_then(host_region) {
+            return region;
+        }
+        let Some(state) = crate::state::service_state(&*self.engine) else {
+            return crate::state::DEFAULT_REGION.to_string();
+        };
+        let store = state.lock();
+        let mut holding = store
+            .log_groups
+            .keys()
+            .filter(|key| key.name == log_group)
+            .map(|key| key.region.clone());
+        match (holding.next(), holding.next()) {
+            (Some(only), None) => only,
+            _ => crate::state::DEFAULT_REGION.to_string(),
+        }
+    }
+
+    /// Whether the log group `region` holds under `log_group` has bearer token authentication
+    /// enabled, which is what makes it a destination these endpoints ingest into.
     ///
     /// THREE answers, because the group states three things: `Some(true)` for a group it is
     /// enabled on, `Some(false)` for one it was explicitly DISABLED on, and `None` for one
     /// nothing has been stated for — which a group this account does not hold is too, there
     /// being no group to have stated anything. The last two are refused differently
     /// ([`HttpIngestion::serve`]).
-    fn bearer_token_authentication(&self, log_group: &str) -> Option<bool> {
+    fn bearer_token_authentication(&self, region: &str, log_group: &str) -> Option<bool> {
         let state = crate::state::service_state(&*self.engine)?;
         let store = state.lock();
         store
-            .log_groups
-            .get(log_group)
+            .log_group(region, log_group)
             .and_then(|group| group.bearer_token_authentication_enabled)
     }
 
@@ -284,7 +317,10 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
         // has been stated for does not authenticate the credential at all, and a group it was
         // explicitly DISABLED on has stated that it does not serve the operation — a
         // different refusal, under the status its own class carries.
-        match self.bearer_token_authentication(&destination.log_group) {
+        // The group is resolved in the Region the request is addressed to: a log group belongs
+        // to the Region it was created in ([`ingestion_region`]).
+        let region = self.ingestion_region(ctx, req, &destination.log_group);
+        match self.bearer_token_authentication(&region, &destination.log_group) {
             Some(true) => {}
             Some(false) => {
                 return self.refused(
@@ -301,7 +337,6 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
         // credential speaks for — the same decision this service takes in front of every
         // modelled operation, asked here for a principal a bearer credential named rather
         // than one an access key id resolved.
-        let region = crate::state::request_region(ctx.parts());
         let addressed = crate::state::log_stream_arn(
             &region,
             &destination.log_group,
@@ -352,7 +387,7 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
         events.sort_by_key(|event| event.timestamp);
         let ingested = self
             .put
-            .handle(
+            .handle_in_region(
                 crate::ops::types::PutLogEventsInput {
                     log_group_name: destination.log_group.clone(),
                     log_stream_name: destination.log_stream.clone(),
@@ -361,6 +396,7 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
                     entity: None,
                 },
                 ctx,
+                &region,
             )
             .await;
         let answered = match ingested {
@@ -388,6 +424,18 @@ impl<Eng: Send + Sync + 'static> HttpIngestion<Eng> {
         );
         answered
     }
+}
+
+/// The Region a `Host` of the form `logs.<region>.amazonaws.com[:port]` names, or `None` for a
+/// host that names none.
+fn host_region(host: &str) -> Option<String> {
+    let host = host.split(':').next()?;
+    let mut labels = host.split('.');
+    let (service, region) = (labels.next()?, labels.next()?);
+    let looks_like_region = region.split('-').count() >= 3
+        && region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    (service == "logs" && looks_like_region && labels.next().is_some())
+        .then(|| region.to_string())
 }
 
 /// The answer to a batch the ingestion accepted: the records it refused, counted from what

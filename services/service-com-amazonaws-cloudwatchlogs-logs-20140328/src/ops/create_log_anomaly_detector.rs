@@ -279,7 +279,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // hold here, even when a stored group happens to share its name.
         if input.log_group_arn_list.iter().any(|arn| {
             let name = crate::state::log_group_name_from_identifier(arn);
-            !store.log_groups.contains_key(name)
+            !store.has_log_group(&region, name)
                 || *arn != crate::state::log_group_arn(&region, name, false)
         }) {
             return Err(

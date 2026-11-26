@@ -205,9 +205,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata; this operation reports on the detectors the
-        // store holds and needs none of it.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let invalid = |message: String| {
             ListLogAnomalyDetectorsError::from(
@@ -271,7 +271,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // group no detector watches.
         let wanted_group = match filter_log_group_of(&input) {
             Some(name) => {
-                if !store.log_groups.contains_key(name) {
+                if !store.has_log_group(&region, name) {
                     return Err(
                         ListLogAnomalyDetectorsErrorModeled::ResourceNotFoundException(
                             ResourceNotFoundException {

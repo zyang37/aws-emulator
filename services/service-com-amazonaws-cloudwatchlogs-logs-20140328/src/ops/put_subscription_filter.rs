@@ -424,7 +424,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutSubscriptionFi
 
         // "Creates or updates a subscription filter and associates it with the specified
         // log group": there is nothing to associate it with until that group exists.
-        let Some(group) = store.log_groups.get_mut(&input.log_group_name) else {
+        let Some(group) = store.log_group_mut(&region, &input.log_group_name) else {
             return Err(PutSubscriptionFilterErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

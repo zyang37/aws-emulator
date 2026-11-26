@@ -343,25 +343,37 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
         // `ctx` carries request metadata: the Region the credential scope names, which is
-        // where a subscription filter's destination is reached when the destination's own
-        // ARN names no Region.
+        // the Region whose log group the batch is written into and where a subscription
+        // filter's destination is reached when the destination's own ARN names no Region.
         let region = crate::state::request_region(ctx.parts());
-        // The ingestion itself holds the store's guard, so it is done in a SYNCHRONOUS
-        // step ([`PutLogEvents::ingest`]) and the guard is gone by the time the deliveries
-        // it resolved are handed over below: a lock guard must not be held across an
-        // in-process call into another service.
-        let (output, deliveries) = self.ingest(&input, &region)?;
-        // A stored event is also what a SUBSCRIPTION FILTER of this log group delivers:
-        // "you can subscribe to a real-time stream of log events ingested through
-        // PutLogEvents and have them delivered to a specific destination"
-        // (`PutSubscriptionFilter`).
-        crate::state::subscription_delivery::deliver(&*self.engine, ctx, &region, deliveries)
-            .await;
-        Ok(output)
+        self.handle_in_region(input, ctx, &region).await
     }
 }
 
 impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng> {
+    /// [`smithy_server_runtime::Operation::handle`], writing into the log group `region`
+    /// holds under the input's name — for a seam whose request names its Region some other
+    /// way than a SigV4 credential scope (the bearer-token HTTP ingestion endpoints,
+    /// [`crate::service::http_ingestion`]).
+    pub(crate) async fn handle_in_region(
+        &self,
+        input: PutLogEventsInput,
+        ctx: &smithy_server_runtime::OperationContext<'_>,
+        region: &str,
+    ) -> Result<PutLogEventsOutput, PutLogEventsError> {
+        // The ingestion itself holds the store's guard, so it is done in a SYNCHRONOUS
+        // step ([`PutLogEvents::ingest`]) and the guard is gone by the time the deliveries
+        // it resolved are handed over below: a lock guard must not be held across an
+        // in-process call into another service.
+        let (output, deliveries) = self.ingest(&input, region)?;
+        // A stored event is also what a SUBSCRIPTION FILTER of this log group delivers:
+        // "you can subscribe to a real-time stream of log events ingested through
+        // PutLogEvents and have them delivered to a specific destination"
+        // (`PutSubscriptionFilter`).
+        crate::state::subscription_delivery::deliver(&*self.engine, ctx, region, deliveries)
+            .await;
+        Ok(output)
+    }
     /// Admit the batch and store what it admits, answering the operation's output together
     /// with the subscription-filter envelopes the stored events owe.
     ///
@@ -413,7 +425,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // more specific client error, and resolution must not consume ingestion
         // sequence numbers. The group's retention period is read here too, because it is
         // one half of the ingestion window applied below.
-        let retention_in_days = match store.log_groups.get(&input.log_group_name) {
+        let retention_in_days = match store.log_group(region, &input.log_group_name) {
             None => {
                 return Err(PutLogEventsErrorModeled::ResourceNotFoundException(
                     ResourceNotFoundException {
@@ -438,23 +450,20 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // binding belongs to each event this call stores
         // ([`crate::state::event_key_access`]) rather than to the group.
         let ingest_kms_key_id = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .and_then(|group| group.kms_key_id.clone());
         // Whether this group's Embedded Metric Format events publish metrics is a question
         // about the ACCOUNT's metric extraction policies and this group, answered here —
         // before anything is written — so the answer is the one that held when the batch
         // arrived.
         let extract_emf_metrics = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .is_some_and(|group| store.emf_extraction_enabled_for(group));
         // The log group's METRIC FILTERS are read — and their patterns parsed — here for the
         // same reason: the filters this batch is extracted through are the ones the group was
         // configured with when it arrived, and the parse belongs outside the per-event loop.
         let metric_filters = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .map(crate::state::metric_filters::CompiledFilters::of)
             .unwrap_or_default();
         // The TRANSFORMER in force for this group, prepared for the batch on the same rule:
@@ -464,8 +473,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // ([`crate::state::active_transformer`]), and a put, reconfiguration or
         // `DeleteTransformer` after this instant changes only what LATER batches are stored as.
         let ingest_transformer = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .map(|group| crate::state::active_transformer::pipeline(&store, group))
             .unwrap_or_default();
         // The DATA IDENTIFIERS the data protection policies in force for the group name are
@@ -475,8 +483,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // not masked". A group no policy covers names none, so nothing of its events is
         // masked.
         let data_identifiers = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .map(|group| store.data_protection_identifiers_for(group))
             .unwrap_or_default();
         // The Audit half of the same policies: the log groups their Audit action sends
@@ -484,13 +491,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // here, under the guard the identifiers were read through, so an ingestion is audited
         // to the destinations the group was configured with when it arrived.
         let findings_destinations = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .map(|group| store.audit_findings_destinations_for(group))
             .unwrap_or_default();
         let audited_group_arn = store
-            .log_groups
-            .get(&input.log_group_name)
+            .log_group(region, &input.log_group_name)
             .map(|group| group.log_group_arn.clone())
             .unwrap_or_default();
 
@@ -655,6 +660,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // arrived. The deliveries themselves are made below, with no guard held.
         let deliveries = crate::state::subscription_delivery::deliveries(
             &store,
+            region,
             &input.log_group_name,
             &input.log_stream_name,
             &batch,
@@ -668,6 +674,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
         // session buffers the events its own selection admits.
         crate::state::live_tail::publish(
             &mut store,
+            region,
             &input.log_group_name,
             &input.log_stream_name,
             &batch,
@@ -675,7 +682,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> PutLogEvents<Eng>
 
         // Both lookups succeeded above under this same lock, so neither `else` arm is
         // reachable; each answers with the error that resolution would have given.
-        let Some(group) = store.log_groups.get_mut(&input.log_group_name) else {
+        let Some(group) = store.log_group_mut(region, &input.log_group_name) else {
             return Err(PutLogEventsErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

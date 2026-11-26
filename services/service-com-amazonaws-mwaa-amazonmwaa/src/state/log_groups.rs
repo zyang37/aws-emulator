@@ -128,7 +128,7 @@ pub fn create_missing(
     let mut store = state.lock();
     let opening = names
         .iter()
-        .filter(|name| !store.log_groups.contains_key(*name))
+        .filter(|name| !store.has_log_group(region, name))
         .count();
     if store.log_groups.len() + opening > logs::MAX_LOG_GROUPS {
         return Err(LogGroupRejection::DestinationAtCapacity);
@@ -136,7 +136,7 @@ pub fn create_missing(
     for name in names {
         store
             .log_groups
-            .entry(name.clone())
+            .entry(logs::RegionalKey::new(region, name))
             .or_insert_with(|| logs::LogGroupRecord::new(region, name, created_at));
     }
     Ok(())

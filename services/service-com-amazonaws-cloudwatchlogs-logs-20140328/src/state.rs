@@ -358,9 +358,14 @@ pub mod open_telemetry;
 /// Per-service state for com-amazonaws-cloudwatchlogs-logs-20140328. A handler reaches it through [`service_state`].
 #[derive(Debug, Default)]
 pub struct ComAmazonawsCloudwatchlogsLogs20140328State {
-    /// Every created log group, keyed by `logGroupName`. A `BTreeMap` so
-    /// `DescribeLogGroups` enumerates in log-group-name order without re-sorting.
-    pub log_groups: BTreeMap<String, LogGroupRecord>,
+    /// Every created log group, keyed by the Region it was created in and its
+    /// `logGroupName` ([`RegionalKey`]). A log group is a REGIONAL resource: its ARN carries
+    /// the Region of the request that created it, the name is unique only within that Region,
+    /// and each Region's endpoint resolves, enumerates and mutates only its own groups — so
+    /// every lookup goes through [`Self::log_group`] and its siblings, which take the Region.
+    /// A `BTreeMap` with the Region first, so `DescribeLogGroups` enumerates one Region's
+    /// groups in log-group-name order without re-sorting.
+    pub log_groups: BTreeMap<RegionalKey, LogGroupRecord>,
     /// Monotonic ingestion counter. It totally orders events that share a timestamp
     /// and makes the pagination cursors and sequence tokens stable.
     pub next_ingestion_seq: u64,
@@ -684,6 +689,71 @@ impl ComAmazonawsCloudwatchlogsLogs20140328State {
         seq
     }
 
+    /// The log group `region`'s endpoint holds under `name`, if any.
+    ///
+    /// A log group belongs to the Region it was created in ([`Self::log_groups`]), so a name
+    /// another Region holds a group under names none here.
+    pub fn log_group(&self, region: &str, name: &str) -> Option<&LogGroupRecord> {
+        self.log_groups.get(&RegionalKey::new(region, name))
+    }
+
+    /// The same log group, to write. See [`Self::log_group`].
+    pub fn log_group_mut(&mut self, region: &str, name: &str) -> Option<&mut LogGroupRecord> {
+        self.log_groups.get_mut(&RegionalKey::new(region, name))
+    }
+
+    /// Whether `region`'s endpoint holds a log group under `name`. See [`Self::log_group`].
+    pub fn has_log_group(&self, region: &str, name: &str) -> bool {
+        self.log_groups.contains_key(&RegionalKey::new(region, name))
+    }
+
+    /// The log group a log-group ARN names (either form, [`log_group_source_arn_forms`]), in
+    /// the Region that ARN's own Region segment names. `None` for anything that is not a
+    /// log-group ARN and for one naming a group that Region does not hold.
+    pub fn log_group_by_arn(&self, arn: &str) -> Option<&LogGroupRecord> {
+        if !is_log_group_arn(arn) {
+            return None;
+        }
+        self.log_group(arn_region(arn)?, log_group_name_from_identifier(arn))
+    }
+
+    /// Store `group` under the Region and name it carries, returning the record previously
+    /// stored under that key, if any.
+    pub fn insert_log_group(&mut self, group: LogGroupRecord) -> Option<LogGroupRecord> {
+        let key = RegionalKey::new(&group.region, &group.name);
+        self.log_groups.insert(key, group)
+    }
+
+    /// Remove the log group `region`'s endpoint holds under `name`, returning it.
+    pub fn remove_log_group(&mut self, region: &str, name: &str) -> Option<LogGroupRecord> {
+        self.log_groups.remove(&RegionalKey::new(region, name))
+    }
+
+    /// The log groups `region`'s endpoint holds, in log-group-name order — the enumeration
+    /// `DescribeLogGroups` and `ListLogGroups` report and page.
+    pub fn log_groups_in<'store>(
+        &'store self,
+        region: &str,
+    ) -> impl Iterator<Item = &'store LogGroupRecord> + 'store {
+        let region = region.to_string();
+        self.log_groups
+            .range(RegionalKey::new(&region, "")..)
+            .take_while(move |(key, _group)| key.region == region)
+            .map(|(_key, group)| group)
+    }
+
+    /// The same log groups, to write. See [`Self::log_groups_in`].
+    pub fn log_groups_in_mut<'store>(
+        &'store mut self,
+        region: &str,
+    ) -> impl Iterator<Item = &'store mut LogGroupRecord> + 'store {
+        let region = region.to_string();
+        self.log_groups
+            .range_mut(RegionalKey::new(&region, "")..)
+            .take_while(move |(key, _group)| key.region == region)
+            .map(|(_key, group)| group)
+    }
+
     /// The delivery source `region`'s endpoint holds under `name`, if any.
     ///
     /// A delivery source belongs to the Region it was created in ([`RegionalKey`]), so a name
@@ -804,7 +874,9 @@ impl ComAmazonawsCloudwatchlogsLogs20140328State {
         resource: &TaggedResource,
     ) -> Option<&BTreeMap<String, String>> {
         match resource {
-            TaggedResource::LogGroup(name) => self.log_groups.get(name).map(|group| &group.tags),
+            TaggedResource::LogGroup(name) => {
+                self.log_group(region, name).map(|group| &group.tags)
+            }
             TaggedResource::Delivery(id) => {
                 self.delivery(region, id).map(|delivery| &delivery.tags)
             }
@@ -902,7 +974,7 @@ impl ComAmazonawsCloudwatchlogsLogs20140328State {
     ) -> Option<&mut BTreeMap<String, String>> {
         match resource {
             TaggedResource::LogGroup(name) => {
-                self.log_groups.get_mut(name).map(|group| &mut group.tags)
+                self.log_group_mut(region, name).map(|group| &mut group.tags)
             }
             TaggedResource::Delivery(id) => self
                 .delivery_mut(region, id)
@@ -1361,6 +1433,10 @@ pub struct QueryRecord {
     /// `QueryInfo$queryId` — "The unique ID number of this query." Also the key the store
     /// enumerates by.
     pub query_id: String,
+    /// The Region the query was started in. A log group belongs to one Region, so the
+    /// groups this query reads — by name, by ARN or through its own source selector — are
+    /// that Region's ([`insights::scan`]).
+    pub region: String,
     /// `QueryInfo$queryLanguage` — "The query language used for this query",
     /// [`DEFAULT_QUERY_LANGUAGE`] when the start named none.
     pub query_language: String,
@@ -1442,8 +1518,10 @@ impl QueryRecord {
     /// A brand-new query: accepted, not running yet, and due to run
     /// [`QUERY_RUNNING_DELAY_MS`] after it was started and to complete
     /// [`QUERY_COMPLETION_DELAY_MS`] after that.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         query_id: &str,
+        region: &str,
         query_language: &str,
         query_string: &str,
         log_group_names: Vec<String>,
@@ -1454,6 +1532,7 @@ impl QueryRecord {
         let running_due_ms = create_time_ms.saturating_add(QUERY_RUNNING_DELAY_MS);
         Self {
             query_id: query_id.to_string(),
+            region: region.to_string(),
             query_language: query_language.to_string(),
             query_string: query_string.to_string(),
             // Until the caller that knows how the start named the log groups records the
@@ -1742,6 +1821,9 @@ pub struct ExportTaskRecord {
     /// `ExportTask$logGroupName` — "The name of the log group from which logs data was
     /// exported."
     pub log_group_name: String,
+    /// The Region the task was created in, which is the Region holding the log group it
+    /// exports: a log group belongs to the Region it was created in.
+    pub region: String,
     /// `ExportTask$from` — "Events with a timestamp before this time are not exported."
     pub from_ms: i64,
     /// `ExportTask$to` — "Events with a timestamp later than this time are not exported."
@@ -1806,6 +1888,7 @@ impl ExportTaskRecord {
     /// export the task IS.
     pub fn new(
         task_id: &str,
+        region: &str,
         log_group_name: &str,
         from_ms: i64,
         to_ms: i64,
@@ -1817,6 +1900,7 @@ impl ExportTaskRecord {
             task_id: task_id.to_string(),
             task_name: None,
             log_group_name: log_group_name.to_string(),
+            region: region.to_string(),
             from_ms,
             to_ms,
             destination: destination.to_string(),
@@ -2238,6 +2322,10 @@ pub fn unsupported_log_type_region_message(
 #[derive(Debug, Clone)]
 pub struct LogGroupRecord {
     pub name: String,
+    /// The Region this group was created in — the one its ARNs carry, and the first half of
+    /// the key the store holds it under
+    /// ([`ComAmazonawsCloudwatchlogsLogs20140328State::log_groups`]).
+    pub region: String,
     /// The ARN version that carries a trailing `:*` (the `LogGroup$arn` member).
     pub arn: String,
     /// The ARN version without the trailing `:*` (the `LogGroup$logGroupArn` member).
@@ -2329,6 +2417,7 @@ impl LogGroupRecord {
     pub fn new(region: &str, name: &str, creation_time_ms: i64) -> Self {
         Self {
             name: name.to_string(),
+            region: region.to_string(),
             arn: log_group_arn(region, name, true),
             log_group_arn: log_group_arn(region, name, false),
             creation_time_ms,

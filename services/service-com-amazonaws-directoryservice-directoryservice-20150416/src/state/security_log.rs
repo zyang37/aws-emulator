@@ -340,7 +340,7 @@ fn forward<Eng: Send + Sync + 'static>(engine: &Eng, event: &ForwardedEvent) {
         return;
     };
     let mut store = state.lock();
-    if !store.log_groups.contains_key(&event.log_group_name) {
+    if !store.has_log_group(&event.region, &event.log_group_name) {
         // The subscription names a group the ACCOUNT owns; nothing here creates one, so a
         // group that is not there is a destination nothing reaches.
         ::tracing::warn!(
@@ -354,22 +354,19 @@ fn forward<Eng: Send + Sync + 'static>(engine: &Eng, event: &ForwardedEvent) {
     // The data identifiers the data protection policies in force for the group name: such a
     // policy masks what is ingested into the group, by whichever path the events arrive.
     let data_identifiers = store
-        .log_groups
-        .get(&event.log_group_name)
+        .log_group(&event.region, &event.log_group_name)
         .map(|group| store.data_protection_identifiers_for(group))
         .unwrap_or_default();
     // The customer managed key the destination group is associated with, under which the data
     // it takes in is encrypted — by whichever path the events arrive.
     let ingest_kms_key_id = store
-        .log_groups
-        .get(&event.log_group_name)
+        .log_group(&event.region, &event.log_group_name)
         .and_then(|group| group.kms_key_id.clone());
     // The transformer in force for the destination group transforms what that group takes in
     // — by whichever path the events arrive — so a forwarded event is stored with the fields
     // that pipeline produced from it, like any other ingested event.
     let transformer = store
-        .log_groups
-        .get(&event.log_group_name)
+        .log_group(&event.region, &event.log_group_name)
         .map(|group| logs::active_transformer::pipeline(&store, group))
         .unwrap_or_default();
     let stored = logs::StoredEvent {
@@ -381,7 +378,7 @@ fn forward<Eng: Send + Sync + 'static>(engine: &Eng, event: &ForwardedEvent) {
         ingestion_seq: store.take_ingestion_seq(),
         ingest_kms_key_id,
     };
-    let Some(group) = store.log_groups.get_mut(&event.log_group_name) else {
+    let Some(group) = store.log_group_mut(&event.region, &event.log_group_name) else {
         return;
     };
     // A stream is opened per domain controller, and it is admitted against the ceiling the

@@ -148,6 +148,7 @@ pub fn range_outside_group_data_refusal() -> String {
 /// hold have no creation instant and count for nothing here.
 pub fn window_ends_before_a_group_existed(
     store: &State,
+    region: &str,
     names: &[String],
     end_time_secs: i64,
 ) -> bool {
@@ -156,17 +157,17 @@ pub fn window_ends_before_a_group_existed(
         .saturating_add(super::MILLIS_PER_SECOND - 1);
     names
         .iter()
-        .filter_map(|name| store.log_groups.get(name))
+        .filter_map(|name| store.log_group(region, name))
         .any(|group| last_instant_ms < group.creation_time_ms)
 }
 
 /// Whether `names` names log groups of more than one log class, which is what one query may
 /// not read. Groups this account does not hold have no class and count for nothing here; a
 /// query over fewer than two groups can span nothing.
-pub fn spans_two_log_classes(store: &State, names: &[String]) -> bool {
+pub fn spans_two_log_classes(store: &State, region: &str, names: &[String]) -> bool {
     let classes: BTreeSet<&str> = names
         .iter()
-        .filter_map(|name| store.log_groups.get(name))
+        .filter_map(|name| store.log_group(region, name))
         .map(|group| group.log_group_class.as_str())
         .collect();
     classes.len() > 1

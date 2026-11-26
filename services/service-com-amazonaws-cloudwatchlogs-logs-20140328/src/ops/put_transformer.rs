@@ -187,9 +187,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries only request metadata: a transformer is identified by nothing but
-        // the log group it is created for, which `input` names.
-        let _ = ctx;
+        // A log group belongs to the Region it was created in, so the log groups this
+        // request reaches are the ones the Region it is addressed to holds.
+        let region = crate::state::request_region(ctx.parts());
 
         let state = crate::state::service_state(&*self.engine).ok_or_else(|| {
             PutTransformerError::from(
@@ -276,7 +276,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // "Creates or updates a log transformer for a single log group": there is no
         // group to attach the pipeline to until that group exists.
-        let Some(group) = store.log_groups.get_mut(&log_group_name) else {
+        let Some(group) = store.log_group_mut(&region, &log_group_name) else {
             return Err(PutTransformerErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

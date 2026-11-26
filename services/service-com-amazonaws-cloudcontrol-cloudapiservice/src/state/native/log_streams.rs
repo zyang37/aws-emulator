@@ -106,20 +106,17 @@ impl NativeResourceProvider for LogStreamProvider {
     }
 
     fn read(&self, region: &str, identifier: &str) -> Option<Value> {
-        // The owning service holds its groups in ONE namespace, so a stream is the same
-        // stream whichever Region a call that names it was signed for.
-        let _ = region;
+        // The owning service holds a log group in the Region it was created in, so a stream
+        // is resolved under the group of that name the call's Region holds.
         let (group, stream) = segments(identifier)?;
         let store = self.state.lock();
         store
-            .log_groups
-            .get(group)
+            .log_group(region, group)
             .filter(|held| held.streams.contains_key(stream))
             .map(|_| model(group, stream))
     }
 
     fn list(&self, region: &str, after: Option<&str>, limit: usize) -> Vec<(String, Value)> {
-        let _ = region;
         let store = self.state.lock();
         // The streams of the account are held per group, so the window a listing pages over
         // is built across groups rather than read out of one ordered map: the window itself
@@ -128,7 +125,8 @@ impl NativeResourceProvider for LogStreamProvider {
         // inventory behind it.
         let mut window: ::std::collections::BTreeMap<String, (String, String)> =
             ::std::collections::BTreeMap::new();
-        for (group, held) in &store.log_groups {
+        for held in store.log_groups_in(region) {
+            let group = &held.name;
             for stream in held.streams.keys() {
                 let identifier = compound_identifier(group, stream);
                 if after.is_some_and(|after| identifier.as_str() <= after) {
@@ -176,8 +174,7 @@ impl NativeResourceProvider for LogStreamProvider {
         // holds is that service's own already-exists verdict, and its per-group ceiling
         // bounds what this create may add.
         let group = store
-            .log_groups
-            .get_mut(&group_name)
+            .log_group_mut(region, &group_name)
             .ok_or(NativeRefusal::NotFound)?;
         if group.streams.contains_key(&stream_name) {
             return Err(NativeRefusal::AlreadyExists);
@@ -202,29 +199,27 @@ impl NativeResourceProvider for LogStreamProvider {
         properties: &Value,
         at: SystemTime,
     ) -> Result<Value, NativeRefusal> {
-        // One namespace per account, and a stream's record carries no instant a resource
-        // model moves: both properties the type declares are its identity, so a model that
-        // names the stream it is applied to asks for nothing and any other model names a
-        // property this type does not declare.
-        let _ = (region, at);
+        // A stream is resolved under the group the call's Region holds, and a stream's record
+        // carries no instant a resource model moves: both properties the type declares are
+        // its identity, so a model that names the stream it is applied to asks for nothing and
+        // any other model names a property this type does not declare.
+        let _ = at;
         let (group_name, stream_name) = named(identifier)?;
         read_model(properties, &group_name, &stream_name)?;
         let store = self.state.lock();
         store
-            .log_groups
-            .get(&group_name)
+            .log_group(region, &group_name)
             .filter(|held| held.streams.contains_key(&stream_name))
             .ok_or(NativeRefusal::NotFound)?;
         Ok(model(&group_name, &stream_name))
     }
 
     fn delete(&self, region: &str, identifier: &str, at: SystemTime) -> Result<(), NativeRefusal> {
-        let _ = (region, at);
+        let _ = at;
         let (group_name, stream_name) = named(identifier)?;
         let mut store = self.state.lock();
         let group = store
-            .log_groups
-            .get_mut(&group_name)
+            .log_group_mut(region, &group_name)
             .ok_or(NativeRefusal::NotFound)?;
         // The events the stream held leave with it, so the volume the group holds — what the
         // owning service's metering measures for it — no longer counts them.

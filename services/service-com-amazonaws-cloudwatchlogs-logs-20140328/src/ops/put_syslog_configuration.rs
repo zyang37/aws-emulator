@@ -213,7 +213,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // lookup so none is held across the call below.
         let log_group_name =
             crate::state::log_group_name_from_identifier(&input.log_group_identifier).to_string();
-        if !state.lock().log_groups.contains_key(&log_group_name) {
+        if !state.lock().has_log_group(&region, &log_group_name) {
             return Err(PutSyslogConfigurationErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),
@@ -241,7 +241,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         let mut store = state.lock();
-        let Some(group) = store.log_groups.get_mut(&log_group_name) else {
+        let Some(group) = store.log_group_mut(&region, &log_group_name) else {
             return Err(PutSyslogConfigurationErrorModeled::ResourceNotFoundException(
                 ResourceNotFoundException {
                     message: Some(crate::state::resource_not_found_message("log group")),

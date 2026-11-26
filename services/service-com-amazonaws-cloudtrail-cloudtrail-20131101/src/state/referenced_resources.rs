@@ -414,7 +414,7 @@ pub fn cloud_watch_logs_verdict<Eng: Send + Sync + 'static>(
     };
     let held = {
         let store = state.lock();
-        store.log_groups.contains_key(name)
+        store.has_log_group(region, name)
     };
     if held {
         CloudWatchLogsVerdict::Accepted

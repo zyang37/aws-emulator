@@ -279,7 +279,7 @@ impl Emulator {
         let state =
             logs::service_state(&*self.engine).expect("the in-memory engine carries the logs store");
         let record = logs::LogGroupRecord::new(parsed.region, &name, 0);
-        state.lock().log_groups.insert(name, record);
+        state.lock().insert_log_group(record);
     }
 
     /// This service's store in the shared engine — the SAME store every handler
