@@ -146,9 +146,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — the snapshot
-        // is named by id. The stores are reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "You can specify only one attribute at a time" — `Attribute` is one
         // `SnapshotAttributeName`, and the response carries only the member it names. The
@@ -188,7 +188,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // since every member of the response is a fact of it, resolved against the whole
         // account-visible inventory ([`visible_snapshot`]) — a well-formed id no side of it
         // holds a snapshot for is the not-found cause, in the crate's one wording for it.
-        let snapshot = visible_snapshot(&store, &*self.engine, &input.snapshot_id, now, observed)
+        let snapshot = visible_snapshot(&store, &*self.engine, &region, &input.snapshot_id, now, observed)
             .ok_or_else(|| invalid_snapshot_id_not_found(&input.snapshot_id))?;
 
         // The request is one that would have succeeded, so a dry run stops HERE, having

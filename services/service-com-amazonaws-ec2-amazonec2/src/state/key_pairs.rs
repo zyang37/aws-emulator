@@ -277,9 +277,20 @@ pub struct KeyPairRecord {
     /// ([`super::key_pair_material::openssh_public_key_line`]), whether the pair was
     /// generated or imported.
     pub public_key: String,
+    /// The Region the key pair was created (or imported) in: the Region the request that
+    /// stored it was signed for. A key pair is a REGIONAL resource — "Amazon EC2 key pairs
+    /// are specific to a Region" — and the modelled [`KeyPairInfo`] shape carries no member
+    /// for it, so it is held beside the view. A request signed for another Region neither
+    /// sees nor names it, and the same name may be held once in every Region.
+    pub region: String,
 }
 
 impl KeyPairRecord {
+    /// Whether this key pair is one a request signed for `region` can see or name.
+    pub fn is_in_region(&self, region: &str) -> bool {
+        self.region == region
+    }
+
     /// This key pair as `DescribeKeyPairs` reports it, carrying the public key material
     /// only when the request asked for it.
     pub fn view(&self, include_public_key: bool) -> KeyPairInfo {
@@ -309,6 +320,9 @@ pub struct KeyPairSpec {
     pub tags: Vec<Tag>,
     /// "The date and time when the key was created" (`KeyPairInfo$CreateTime`).
     pub created_at: SystemTime,
+    /// The Region the request that creates the key pair was signed for
+    /// ([`KeyPairRecord::region`]).
+    pub region: String,
 }
 
 /// The caller-chosen bytes one stored key pair holds, plus the fixed overhead the record
@@ -345,17 +359,29 @@ impl ComAmazonawsEc2Amazonec2State {
         self.key_pairs.len() < MAX_KEY_PAIRS
     }
 
-    /// The id of the key pair named `key_name`, if the account holds one.
+    /// The id of the key pair named `key_name` in `region`, if the account holds one there.
     ///
-    /// A name is "a unique name for the key pair" (`CreateKeyPairRequest$KeyName`), so this
-    /// answers at most one: it is both what a create asks before storing a duplicate and
-    /// how a request that names a key pair by name resolves it. Compared byte for byte, the
-    /// name being an opaque identifier the model publishes no case rule for.
-    pub fn key_pair_id_for_name(&self, key_name: &str) -> Option<String> {
+    /// A name is "a unique name for the key pair" (`CreateKeyPairRequest$KeyName`) WITHIN
+    /// a Region — key pairs are regional, so the same name may be held once per Region — so
+    /// this answers at most one: it is both what a create asks before storing a duplicate
+    /// and how a request that names a key pair by name resolves it. Compared byte for byte,
+    /// the name being an opaque identifier the model publishes no case rule for.
+    pub fn key_pair_id_for_name(&self, region: &str, key_name: &str) -> Option<String> {
         self.key_pairs
             .iter()
-            .find(|(_, record)| record.info.key_name.as_deref() == Some(key_name))
+            .find(|(_, record)| {
+                record.is_in_region(region) && record.info.key_name.as_deref() == Some(key_name)
+            })
             .map(|(key_pair_id, _)| key_pair_id.clone())
+    }
+
+    /// The stored key pair `key_pair_id` names in `region`, or `None` when the account holds
+    /// no key pair under that id there — a key pair of ANOTHER Region is not one a request
+    /// signed for this one can name.
+    pub fn key_pair_in_region(&self, region: &str, key_pair_id: &str) -> Option<&KeyPairRecord> {
+        self.key_pairs
+            .get(key_pair_id)
+            .filter(|record| record.is_in_region(region))
     }
 
     /// Store a key pair and answer it as it was stored — or `None` when the store is at
@@ -386,6 +412,7 @@ impl ComAmazonawsEc2Amazonec2State {
                 public_key: None,
             },
             public_key: spec.public_key,
+            region: spec.region,
         };
         let stored = record.clone();
         self.key_pairs.insert(key_pair_id, record);
@@ -408,19 +435,19 @@ impl ComAmazonawsEc2Amazonec2State {
     /// to remove.
     pub fn key_pair_id_for_selector<E>(
         &self,
+        region: &str,
         selector: KeyPairSelector<'_>,
     ) -> Result<Option<String>, Scaffolded<E>> {
         match selector {
             KeyPairSelector::Id(key_pair_id) => Ok(self
-                .key_pairs
-                .get_key_value(key_pair_id)
-                .map(|(stored_id, _)| stored_id.clone())),
-            KeyPairSelector::Name(key_name) => Ok(self.key_pair_id_for_name(key_name)),
+                .key_pair_in_region(region, key_pair_id)
+                .map(|_| key_pair_id.to_string())),
+            KeyPairSelector::Name(key_name) => Ok(self.key_pair_id_for_name(region, key_name)),
             KeyPairSelector::IdAndName {
                 key_pair_id,
                 key_name,
             } => {
-                let Some(record) = self.key_pairs.get(key_pair_id) else {
+                let Some(record) = self.key_pair_in_region(region, key_pair_id) else {
                     // Nothing is stored under the id, so there is no key pair for the two
                     // members to disagree about: the request names none.
                     return Ok(None);

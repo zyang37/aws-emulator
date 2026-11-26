@@ -156,9 +156,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state, unresolvable_snapshot_id,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it — a snapshot is
-        // named by id. The store is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         let requested_ids = input.snapshot_ids.clone().unwrap_or_default();
         if requested_ids.len() > MAX_RESOURCE_IDS {
@@ -205,7 +205,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // `RestoreSnapshotFromRecycleBin` collapses to for the ONE resource a restore names,
         // which the recorded unit behind that operation's issue asserts.
         for snapshot_id in &requested_ids {
-            if !store.snapshots_in_recycle_bin.contains_key(snapshot_id) {
+            if store.recycled_snapshot_in_region(&region, snapshot_id).is_none() {
                 return Err(unresolvable_snapshot_id(snapshot_id));
             }
         }
@@ -216,6 +216,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let selected: Vec<&SnapshotRecycleBinInfo> = store
             .snapshots_in_recycle_bin
             .iter()
+            // The Region scope: a snapshot of another Region is invisible to this request.
+            .filter(|(_, record)| record.snapshot.is_in_region(&region))
             .filter(|(snapshot_id, _)| {
                 requested_ids.is_empty() || requested_ids.contains(snapshot_id)
             })

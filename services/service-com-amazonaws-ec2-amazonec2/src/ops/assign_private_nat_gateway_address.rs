@@ -148,10 +148,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_known_nat_gateway, require_service_state, resource_count_exceeded,
         };
 
-        // Nothing this call decides is a fact of the Region the request was signed for: a
-        // private address of a NAT gateway comes out of the gateway's OWN subnet, which the
-        // gateway itself names, so `ctx` carries nothing this handler reads.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose NAT gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The private IPv4 addresses you want to assign to the private NAT gateway"
         // (`$PrivateIpAddresses`) against "The number of private IP addresses to assign to
@@ -211,7 +210,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The NAT gateway is the resource this call acts on, so it is resolved before
         // anything is read off the network it sits in, through the one reader every
         // operation of this family resolves its gateway with.
-        let gateway = require_known_nat_gateway(&store, &input.nat_gateway_id)?;
+        let gateway = require_known_nat_gateway(&store, &region, &input.nat_gateway_id)?;
         let gateway_state = gateway.state.clone().unwrap_or_default();
         // "The default is public connectivity" (`CreateNatGatewayRequest$ConnectivityType`),
         // so a gateway stored without the member reads as that default rather than as a

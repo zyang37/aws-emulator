@@ -356,7 +356,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // naming none of them is refused rather than stored on a task that claims to
             // restore from it — malformed before not found, the order EC2 asks the two
             // questions in ([`unresolvable_snapshot_id`]).
-            if !store.holds_snapshot(snapshot_id) {
+            if !store.holds_snapshot_in_region(&region, snapshot_id) {
                 return Err(unresolvable_snapshot_id(snapshot_id));
             }
         }

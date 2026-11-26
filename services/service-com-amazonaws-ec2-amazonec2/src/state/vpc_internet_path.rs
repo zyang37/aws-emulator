@@ -1184,7 +1184,9 @@ impl ComAmazonawsEc2Amazonec2State {
     /// path that leads nowhere.
     pub fn insert_default_internet_path(&mut self, vpc_id: &str) -> Option<String> {
         let route_table_id = self.main_route_table_of_vpc(vpc_id)?;
-        let internet_gateway_id = self.insert_internet_gateway(Vec::new())?;
+        // The default VPC's gateway is in the default VPC's own Region.
+        let region = self.vpc_region(vpc_id)?.to_string();
+        let internet_gateway_id = self.insert_internet_gateway(&region, Vec::new())?;
         let attached = self.attach_internet_gateway(&internet_gateway_id, vpc_id);
         let routed = self.insert_route(
             &route_table_id,

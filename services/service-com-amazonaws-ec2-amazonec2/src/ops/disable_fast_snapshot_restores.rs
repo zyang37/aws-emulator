@@ -214,7 +214,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // holds nothing under is resolved against that side before it is reported
             // unresolvable. An unresolvable snapshot fails every pair it was named in, with
             // the SNAPSHOT's own cause.
-            let unresolvable = (!store.snapshots.contains_key(snapshot_id)
+            let unresolvable = (!store.holds_snapshot_in_region(&region, snapshot_id)
                 && !crate::state::direct_api_snapshot_exists(&*self.engine, snapshot_id))
             .then(|| unresolvable_snapshot_id_error(snapshot_id));
 

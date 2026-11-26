@@ -148,10 +148,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state;
 
-        // An internet gateway carries no Region or ARN member, and both sides of the pair
-        // this call acts on are named by id, so nothing here is a fact of the Region the
-        // request was signed for. The store is reached through the engine held on `self`.
-        let _ = ctx;
+        // Both sides of the pair this call acts on are regional resources: they are
+        // resolved within the Region this request was signed for only.
+        let region = state::request_region(ctx.parts());
 
         let internet_gateway_id = input.internet_gateway_id.as_str();
         let vpc_id = input.vpc_id.as_str();
@@ -167,12 +166,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // no resource for is a refusal, not a detachment of nothing. The gateway is resolved
         // first, it being the resource the operation acts on, exactly as the attach resolves
         // the pair.
-        if !store.internet_gateways.contains_key(internet_gateway_id) {
+        if !store.internet_gateway_is_in_region(internet_gateway_id, &region) {
             return Err(state::invalid_internet_gateway_id_not_found(
                 internet_gateway_id,
             ));
         }
-        if !store.vpcs.contains_key(vpc_id) {
+        if !store.vpc_is_in_region(Some(vpc_id), &region) {
             return Err(state::invalid_vpc_id_not_found(vpc_id));
         }
 

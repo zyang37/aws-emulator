@@ -145,9 +145,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             MAX_FILTER_MATCH_STEPS, MAX_FILTER_VALUES, MAX_FILTER_VALUE_BYTES, MAX_RESOURCE_IDS,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "Information about the allocation IDs" and "One or more Elastic IP addresses"
         // (`DescribeAddressesRequest$AllocationIds` / `$PublicIps`): the two ways a request
@@ -219,7 +219,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // that names no address of the account is an error, not an absent row — a malformed
         // id before an unknown one, the way the service orders the two.
         for allocation_id in &requested_ids {
-            require_known_address(&store, allocation_id)?;
+            require_known_address(&store, &region, allocation_id)?;
         }
         for public_ip in &requested_ips {
             if !is_ipv4_address(public_ip) {
@@ -227,7 +227,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     "Invalid value '{public_ip}' for publicIp. It must be an IPv4 address"
                 )));
             }
-            if store.allocation_id_for_public_ip(public_ip).is_none() {
+            if store.allocation_id_for_public_ip_in_region(&region, public_ip).is_none() {
                 return Err(invalid_address_not_found(public_ip));
             }
         }
@@ -252,6 +252,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         for (allocation_id, address) in &store.addresses {
             if budget.exhausted() {
                 break;
+            }
+            // The Region scope, asked before any filter: an address of another Region is
+            // invisible to this request, so it is not a candidate at all.
+            if !crate::state::address_is_in_region(address, &region) {
+                continue;
             }
             // "Default: Describes all your Elastic IP addresses"
             // (`DescribeAddressesRequest$PublicIps`): with neither list given every stored

@@ -234,7 +234,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // deserialization already answers for a malformed value, so a request that carries
         // neither a usable allocation list nor a known gateway is answered for the member
         // it got wrong first.
-        let gateway = require_known_nat_gateway(&store, &input.nat_gateway_id)?;
+        let gateway = require_known_nat_gateway(&store, &region, &input.nat_gateway_id)?;
         let gateway_state = gateway.state.clone().unwrap_or_default();
         // "The default is public connectivity" (`CreateNatGatewayRequest$ConnectivityType`),
         // and a gateway stored without an `AvailabilityMode` is a single-zone one, so an
@@ -374,7 +374,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // own zone is in.
         let gateway_border_group = network_border_group_of_region(&region);
         for allocation_id in &input.allocation_ids {
-            let address = require_known_address(&store, allocation_id)?;
+            let address = require_known_address(&store, &region, allocation_id)?;
             // "[Public NAT gateway only] The association ID of the Elastic IP address"
             // (`NatGatewayAddress$AssociationId`): an address already associated with
             // something cannot be associated again — `Resource.AlreadyAssociated` is the

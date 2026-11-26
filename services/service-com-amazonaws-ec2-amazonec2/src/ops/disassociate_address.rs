@@ -162,9 +162,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             is_ipv4_address, require_service_state,
         };
 
-        // An Elastic IP association is a resource of the account, reached by the id or the
-        // address the request names, so nothing here depends on the request's metadata.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The association ID. This parameter is required" (`$AssociationId`), and
         // `PublicIp` is "Deprecated." — the older way of naming the SAME association,
@@ -192,8 +192,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // perform the operation more than once, Amazon EC2 doesn't return an error"
         // (`DisassociateAddress`).
         let allocation_id = match (input.association_id.as_deref(), input.public_ip.as_deref()) {
+            // An association of an address of ANOTHER Region is not one this request names.
             (Some(association_id), _) => store
                 .allocation_id_of_elastic_ip_association(association_id)
+                .filter(|allocation_id| store.address_in_region(&region, allocation_id).is_some())
                 .ok_or_else(|| invalid_association_id_not_found(association_id))?,
             (None, Some(public_ip)) => {
                 if !is_ipv4_address(public_ip) {
@@ -202,7 +204,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     )));
                 }
                 store
-                    .allocation_id_for_public_ip(public_ip)
+                    .allocation_id_for_public_ip_in_region(&region, public_ip)
                     .ok_or_else(|| invalid_address_not_found(public_ip))?
             }
             (None, None) => {

@@ -11,9 +11,10 @@
 //!    and tags, a `TransferType` saying which kind of copy operation made it, and an
 //!    arbitrary source volume id that is not the source's — read back through
 //!    `DescribeSnapshots`, which reports it exactly as it reports a created snapshot;
-//! 2. `SourceRegion` HAS TO NAME A REGION of the account's partition, and is VALIDATED ONLY:
-//!    a stored snapshot carries no Region of its own, so every accepted Region copies the
-//!    same source, and a value that names no Region is refused;
+//! 2. `SourceRegion` HAS TO NAME A REGION of the account's partition, and SCOPES THE SOURCE:
+//!    a stored snapshot is a resource of the Region it was created in, so only that Region
+//!    copies it — another Region of the partition holds no such snapshot and is answered
+//!    as an unresolvable source — and a value that names no Region is refused;
 //! 3. A SOURCE SNAPSHOT THE COPY CANNOT RESOLVE IS REFUSED WITH ONE ANSWER, whether the
 //!    value is not a snapshot id at all or is well formed and names no snapshot;
 //! 4. A REQUEST THAT CANNOT BE SERVED IS REFUSED WITH EC2'S OWN CODE AND NOTHING IS STORED:
@@ -568,13 +569,14 @@ async fn a_copy_is_a_new_snapshot_computed_from_the_stored_source() {
 }
 
 // ---------------------------------------------------------------------------
-// RULE 2: SourceRegion has to name a Region, and names no store of its own
+// RULE 2: SourceRegion has to name a Region, and is the Region the source is read in
 // ---------------------------------------------------------------------------
 
-/// RULE 2: a `SourceRegion` naming a Region of the account's partition is copied from — all
-/// of them resolving the SAME stored source, because a stored snapshot carries no Region of
-/// its own — and one that names no Region is refused, whichever way it fails to be a Region
-/// code.
+/// RULE 2: a `SourceRegion` naming a Region of the account's partition is accepted as a
+/// Region, and the source is resolved IN it: the Region the snapshot was created in copies
+/// it, while another Region of the partition holds no snapshot of that id and answers with
+/// the unresolvable-source refusal (RULE 3) rather than a bad Region name. One that names no
+/// Region is refused, whichever way it fails to be a Region code.
 #[tokio::test]
 async fn a_copy_source_region_has_to_name_a_region() {
     let (router, engine) = emulator();
@@ -592,6 +594,9 @@ async fn a_copy_source_region_has_to_name_a_region() {
     ];
     let mut copies = Vec::new();
     for (case, source_region) in accepted {
+        // The source was created in the Region the call is signed for, so only that row
+        // finds it; every other row is a well-named Region holding no snapshot of that id.
+        let holds_source = source_region == REGION;
         assert!(
             catalog.contains(&source_region),
             "case {case:?}: {source_region} has to be in the partition's Region catalog, got \
@@ -606,14 +611,21 @@ async fn a_copy_source_region_has_to_name_a_region() {
             ],
         )
         .await;
+        if !holds_source {
+            assert_eq!(
+                (status, error_code(&body).as_str(), error_message(&body).as_str()),
+                (400, "InvalidParameterValue", "The specified snapshotId is invalid"),
+                "case {case:?}: {source_region} holds no snapshot of that id, got {body}"
+            );
+            continue;
+        }
         assert_eq!(
             status, 200,
             "case {case:?}: expected HTTP 200, got {status} with body {body}"
         );
         let copy_id = element(&body, "snapshotId")
             .unwrap_or_else(|| panic!("case {case:?}: the copy reports its id, got {body}"));
-        // Every accepted Region copied the SAME source, so every copy reports the source's
-        // size: `SourceRegion` is validated, never resolved against.
+        // The copy holds the source's data, so it reports the source's size.
         let copy = described(&router, case, &copy_id).await;
         assert_eq!(
             copy.member("volumeSize"),
@@ -663,8 +675,8 @@ async fn a_copy_source_region_has_to_name_a_region() {
         );
     }
 
-    // Four copies were accepted, one per accepted Region, and no refused row copied
-    // anything — so the store holds those four beside the source.
+    // One copy was made, from the Region the source is in, and no other row copied
+    // anything — so the store holds that one beside the source.
     let mut expected = copies;
     expected.push(source.snapshot_id);
     expected.sort();

@@ -150,9 +150,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — the NAT
-        // gateways of the account are reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose NAT gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "If you have the required permissions, the error response is DryRunOperation"
         // (`DescribeNatGatewaysRequest$DryRun`). Every caller of this emulator is permitted,
@@ -245,7 +245,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // ([`crate::state::require_known_nat_gateway`]), so a value that is not a NAT gateway
         // id at all is never reported as "no such NAT gateway".
         for nat_gateway_id in requested {
-            crate::state::require_known_nat_gateway(&store, nat_gateway_id)?;
+            crate::state::require_known_nat_gateway(&store, &region, nat_gateway_id)?;
         }
 
         // "The default is to describe all your NAT gateways. Alternatively, you can specify
@@ -263,6 +263,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         for gateway in store.nat_gateways.values() {
             if budget.exhausted() {
                 break;
+            }
+            // The Region scope, asked before any filter: a NAT gateway of another Region is
+            // invisible to this request, so it is not a candidate at all.
+            if !store.nat_gateway_is_in_region(gateway, &region) {
+                continue;
             }
             if !wanted.is_empty()
                 && !wanted.contains(gateway.nat_gateway_id.as_deref().unwrap_or_default())

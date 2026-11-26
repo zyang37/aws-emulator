@@ -135,9 +135,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state, ADDRESS_ATTRIBUTE_DOMAIN_NAME,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The attribute of the IP address" (`ResetAddressAttributeRequest$Attribute`):
         // `AddressAttributeName` has exactly ONE member, `domain-name`
@@ -161,7 +161,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // not an allocation id at all before `InvalidAllocationID.NotFound` for a well-formed
         // one the account holds no address for, the way the service orders the two.
         let allocation_id = input.allocation_id.clone();
-        require_known_address(&store, &allocation_id)?;
+        require_known_address(&store, &region, &allocation_id)?;
 
         // A reverse DNS change is not immediate, and one record carries at most one
         // outstanding request: while the previous one has not been applied, another cannot

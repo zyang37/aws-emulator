@@ -138,9 +138,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state, system_time_to_date_time,
         };
 
-        // `ctx` carries request metadata only, and a NAT gateway is named by its own id, so
-        // this operation reads none of it. The store is reached through the engine on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose NAT gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         let state_handle = require_service_state(&*self.engine)?;
         let mut store = state_handle.lock();
@@ -164,7 +164,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Screening the value above is what keeps THIS half of the pair reachable: an id this
         // service DID issue names a gateway the account may no longer hold, which is the
         // condition the NAT gateway family's own not-found code answers.
-        let gateway = require_known_nat_gateway(&store, &input.nat_gateway_id)?;
+        let gateway = require_known_nat_gateway(&store, &region, &input.nat_gateway_id)?;
         let already_going = matches!(
             gateway.state.as_deref(),
             Some(NAT_GATEWAY_STATE_DELETING) | Some(NAT_GATEWAY_STATE_DELETED)

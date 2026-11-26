@@ -164,9 +164,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only, and this operation reads none of it: the
-        // snapshot is named by id. The store is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The attribute to reset. Currently, only the attribute for permission to create
         // volumes can be reset": of the two members of the modelled `SnapshotAttributeName`
@@ -198,7 +198,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The permissions are permissions OF A SNAPSHOT, so the snapshot is resolved first,
         // against the whole account-visible inventory ([`visible_snapshot`]).
-        let snapshot = visible_snapshot(&store, &*self.engine, &input.snapshot_id, now, observed)
+        let snapshot = visible_snapshot(&store, &*self.engine, &region, &input.snapshot_id, now, observed)
             .ok_or_else(|| invalid_snapshot_id_not_found(&input.snapshot_id))?;
 
         // The permissions of a snapshot are the owner's to reset, exactly as they are the

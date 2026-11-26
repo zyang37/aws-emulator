@@ -194,7 +194,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // [`crate::state::direct_api_snapshots`]), which `DescribeSnapshots` reports from the
         // same two places. Taken under this store's guard, which is the lock order every
         // operation of this service keeps.
-        let stored_here = store.snapshots.contains_key(&input.snapshot_id);
+        let stored_here = store.holds_snapshot_in_region(&region, &input.snapshot_id);
         let stored_in_direct_api =
             !stored_here && direct_api_snapshot_exists(&*self.engine, &input.snapshot_id);
         if !stored_here && !stored_in_direct_api {

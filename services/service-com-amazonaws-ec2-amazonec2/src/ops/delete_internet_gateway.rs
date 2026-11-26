@@ -145,11 +145,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state;
 
-        // An internet gateway carries no Region or ARN member, and the ambient default
-        // network of a Region holds no gateway, so nothing this delete reads or writes is a
-        // fact of the Region the request was signed for. The store is reached through the
-        // engine held on `self`, the way `AttachInternetGateway` reaches it.
-        let _ = ctx;
+        // An internet gateway is a regional resource: the one this delete can name is one
+        // of the Region the request was signed for.
+        let region = state::request_region(ctx.parts());
 
         // No clock-owed transition is materialised here, unlike `DetachInternetGateway`,
         // whose refusal reads an instance's state: nothing this delete reads moves with the
@@ -183,7 +181,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // removed nothing must never answer as though it had — which is the one refusal
         // `AttachInternetGateway` and `DescribeInternetGateways` answer for an id of no
         // gateway of the account.
-        if !store.internet_gateways.contains_key(internet_gateway_id) {
+        if !store.internet_gateway_is_in_region(internet_gateway_id, &region) {
             return Err(state::invalid_internet_gateway_id_not_found(
                 internet_gateway_id,
             ));

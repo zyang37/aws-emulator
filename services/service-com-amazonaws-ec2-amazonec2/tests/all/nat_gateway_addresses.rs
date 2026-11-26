@@ -781,9 +781,9 @@ async fn an_allocation_the_account_cannot_associate_is_refused() {
     let (router, engine) = emulator();
     let seeded = seed_gateway(&router, &engine, GatewaySpec::without_primary()).await;
     let (free, _) = allocate_address(&router).await;
-    // An address of another Region: every Availability Zone of a Region advertises from the
-    // one border group named for that Region, so this one is not advertised from the
-    // gateway's.
+    // An address of another Region: an Elastic IP address is a regional resource, so an
+    // allocation of another Region is not one a request signed for the gateway's Region can
+    // name at all — it is as absent as an id no address ever carried.
     let (elsewhere, _) = allocate_address_in(&router, "us-west-2").await;
     // An address already associated with something, seeded the way a gateway's primary is.
     let other = seed_gateway(&router, &engine, GatewaySpec::serving()).await;
@@ -822,7 +822,7 @@ async fn an_allocation_the_account_cannot_associate_is_refused() {
         (
             "an address of another Region's border group",
             vec![elsewhere.as_str()],
-            INVALID_PARAMETER_VALUE,
+            INVALID_ALLOCATION_ID_NOT_FOUND,
         ),
         (
             "a free address beside an unknown one",

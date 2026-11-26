@@ -161,9 +161,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             invalid_allocation_id_malformed, pending_request_already_exists, require_service_state,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store is
-        // reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose Elastic IP addresses it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The domain name to modify for the IP address" (`DomainName`): the modification IS
         // that name, so a request carrying none asks for nothing — taking an address's record
@@ -226,7 +226,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // account has no attribute to modify. The code is the one THIS operation's recorded
         // refusal carries, which is not the one the release and the reset of an address answer
         // (`crate::state::invalid_elastic_ip_id_not_found`).
-        if !store.addresses.contains_key(&allocation_id) {
+        if store.address_in_region(&region, &allocation_id).is_none() {
             return Err(invalid_elastic_ip_id_not_found(&allocation_id));
         }
 

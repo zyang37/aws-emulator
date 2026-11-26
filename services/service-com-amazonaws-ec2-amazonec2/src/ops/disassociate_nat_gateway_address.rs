@@ -154,10 +154,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_known_nat_gateway, require_service_state,
         };
 
-        // `ctx` carries request metadata only, and both the gateway and the associations this
-        // call acts on are named by their own ids, so this operation reads none of it. The
-        // store is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose NAT gateways it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The association IDs of EIPs that have been associated with the NAT gateway"
         // (`$AssociationIds`, required): a call naming none would disassociate nothing at
@@ -191,7 +190,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The NAT gateway is the resource this call acts on, so it is resolved first: the one
         // place the whole family resolves a `NatGatewayId`, so a value that is not a NAT
         // gateway id and one the account holds no gateway for are answered as themselves.
-        let gateway = require_known_nat_gateway(&store, &input.nat_gateway_id)?;
+        let gateway = require_known_nat_gateway(&store, &region, &input.nat_gateway_id)?;
         let gateway_state = gateway.state.clone().unwrap_or_default();
         // "The default is public connectivity" (`CreateNatGatewayRequest$ConnectivityType`),
         // so a gateway stored without the member reads as that default.

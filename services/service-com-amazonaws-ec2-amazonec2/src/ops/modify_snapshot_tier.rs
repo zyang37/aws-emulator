@@ -155,9 +155,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             visible_snapshot,
         };
 
-        // `ctx` carries request metadata only, and this operation reads none of it: the
-        // snapshot is named by id. The store is reached through the engine held on `self`.
-        let _ = ctx;
+        // EC2 is reached through a regional endpoint: the Region this request was signed
+        // for is the only one whose snapshots it can see or name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The name of the storage tier. YOU MUST SPECIFY `archive`" (`StorageTier`): the
         // member is the one thing this call says to do, so a request that carries none is
@@ -192,7 +192,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The tier is a property OF a snapshot, so the snapshot is resolved first, against the
         // whole account-visible inventory ([`visible_snapshot`]) — a well-formed id no side of
         // it holds a snapshot for is the not-found cause, in the crate's one wording for it.
-        let snapshot = visible_snapshot(&store, &*self.engine, &input.snapshot_id, now, observed)
+        let snapshot = visible_snapshot(&store, &*self.engine, &region, &input.snapshot_id, now, observed)
             .ok_or_else(|| invalid_snapshot_id_not_found(&input.snapshot_id))?;
 
         // "Archives an Amazon EBS snapshot": moving a snapshot between storage tiers is the

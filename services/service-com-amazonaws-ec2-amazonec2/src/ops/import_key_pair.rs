@@ -154,10 +154,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // Nothing about a key pair depends on the Region the request was signed for: the
-        // record carries no Region member and no ARN, the same reading `CreateKeyPair` takes
-        // of the store the two share.
-        let _ = ctx;
+        // "Amazon EC2 key pairs are specific to a Region": the pair is imported into the
+        // Region this request was signed for, the same reading `CreateKeyPair` takes.
+        let region = state::request_region(ctx.parts());
 
         // "A unique name for the key pair" (`$KeyName`) — required, and the model lets a
         // client omit it (`clientOptional`), so an empty name is refused rather than stored
@@ -201,6 +200,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             public_key: imported.public_key,
             tags,
             created_at: ::std::time::SystemTime::now(),
+            region: region.clone(),
         };
 
         let state_handle = state::require_service_state(&*self.engine)?;
@@ -209,7 +209,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "A unique name for the key pair": a name the account already holds a pair under is
         // refused, so one name never resolves to two pairs — the same check, in the same
         // domain, `CreateKeyPair` makes.
-        if store.key_pair_id_for_name(key_name).is_some() {
+        if store.key_pair_id_for_name(&region, key_name).is_some() {
             return Err(state::invalid_key_pair_duplicate());
         }
         // A count ceiling first ("you can have up to 5,000 key pairs per Amazon Web Services
