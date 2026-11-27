@@ -140,7 +140,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         let max_results = crate::state::parse_max_results(input.max_results.as_deref())
             .map_err(|message| -> Self::Error {
                 GetRoutesErrorModeled::BadRequestException(BadRequestException {
@@ -155,7 +157,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         // A reporting operation: it reads the store and writes nothing.
         let store = state.lock();
-        let Some(api) = store.apis.get(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region(&store.apis, &region, &input.api_id) else {
             return Err(GetRoutesErrorModeled::NotFoundException(NotFoundException {
                 message: Some(crate::state::invalid_api_identifier_message(&input.api_id)),
                 resource_type: ::std::option::Option::None,

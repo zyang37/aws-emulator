@@ -160,7 +160,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A reporting operation: it reads the store and writes nothing, so a later caller
         // sees exactly what this one saw.
         let store = state.lock();
-        let Some(stored) = store.tags_of(&resource) else {
+        let Some(stored) = store.tags_of(&resource, &crate::state::request_region(ctx.parts())) else {
             // The ARN is well formed and names a kind this service tags, so what it
             // addresses is a resource that is not there — including one a delete has
             // already taken away. The sentence is the ARN-level one every tag operation

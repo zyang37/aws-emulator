@@ -211,7 +211,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             // Unreachable in the assembled emulator — see the note in `create_api`.
             return Err(crate::scaffolded::Scaffolded::not_implemented("UpdateApi"));
@@ -220,7 +222,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // An api the store does not hold — one never created, or one a DeleteApi
         // removed — is "the resource specified in the request was not found".
-        let Some(existing) = store.apis.get(&input.api_id) else {
+        let Some(existing) = crate::state::api_in_region(&store.apis, &region, &input.api_id) else {
             return Err(UpdateApiErrorModeled::NotFoundException(NotFoundException {
                 message: Some(crate::state::invalid_api_identifier_message(
                     &input.api_id,
@@ -473,12 +475,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         store.apis.insert(input.api_id.clone(), updated);
         // The api's own configuration has changed, so every stage of it that auto-deploys
         // has the new configuration released to it.
-        if let Some(record) = store.apis.get_mut(&input.api_id) {
+        if let Some(record) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) {
             record.redeploy_auto_deploying_stages(::std::time::SystemTime::now());
         }
-        let stored = store
-            .apis
-            .get(&input.api_id)
+        let stored = crate::state::api_in_region(&store.apis, &region, &input.api_id)
             .map(crate::state::Api::to_wire)
             .expect("the api just written is in the store");
         Ok(UpdateApiOutput {

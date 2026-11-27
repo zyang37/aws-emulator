@@ -188,6 +188,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // Which stage's cache is reset is decided by the two path labels alone, so nothing
         // else of the request is read.
         let _ = ctx;
@@ -215,7 +218,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // modelled 404, reported the way every other reader and writer of that level
         // reports one. A stage is addressed by the api that owns it AND its own name, so a
         // name naming a stage of ANOTHER api resolves to nothing here either.
-        let Some(api) = store.apis.get(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region(&store.apis, &region, &input.api_id) else {
             return Err(not_found(crate::state::invalid_api_identifier_message(
                 &input.api_id,
             )));

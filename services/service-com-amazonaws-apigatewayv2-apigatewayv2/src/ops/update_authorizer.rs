@@ -224,6 +224,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // EVERYTHING THE PATCH CAN BE REFUSED FOR ON ITS OWN IS WEIGHED FIRST, under one
         // guard — the api, the authorizer, the MERGED record's own rules and the growth
         // bound — so only a patch that passes all of them reaches the one piece of work
@@ -242,7 +245,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
             // An authorizer is a CHILD of an api: it is addressed through the api that
             // owns it, so an api that does not exist holds no authorizer to update.
-            let Some(api) = store.apis.get_mut(&input.api_id) else {
+            let Some(api) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) else {
                 return Err(not_found(crate::state::invalid_api_identifier_message(
                     &input.api_id,
                 )));
@@ -296,7 +299,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // delete had arrived first — and the patch is applied to the record stored NOW, so a
         // write that landed in between is patched rather than overwritten.
         let mut store = state.lock();
-        let Some(api) = store.apis.get_mut(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) else {
             return Err(not_found(crate::state::invalid_api_identifier_message(
                 &input.api_id,
             )));

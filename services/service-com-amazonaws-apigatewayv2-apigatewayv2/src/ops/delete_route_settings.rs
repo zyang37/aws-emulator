@@ -158,6 +158,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // The engine is reachable from `&self` (constructor-injected); `ctx` carries
         // request metadata, which this operation needs none of.
         let _ = ctx;
@@ -172,7 +175,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // The settings live on the stage this request addresses, so each label of the
         // path is resolved in turn and a level that names nothing is the modelled 404,
         // reported the way every other reader and writer of that level reports one.
-        let Some(api) = store.apis.get_mut(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) else {
             return Err(DeleteRouteSettingsErrorModeled::NotFoundException(
                 NotFoundException {
                     message: Some(crate::state::invalid_api_identifier_message(&input.api_id)),

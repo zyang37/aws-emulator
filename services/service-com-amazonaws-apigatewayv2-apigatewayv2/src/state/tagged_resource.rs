@@ -119,12 +119,22 @@ impl ComAmazonawsApigatewayv2Apigatewayv2State {
     /// taken away, and a VPC link whose deprovisioning the clock has already finished,
     /// which no reader of this account reports any more — told to the caller with
     /// [`TAGGED_RESOURCE_NOT_FOUND_MESSAGE`].
-    pub fn tags_of(&self, resource: &TaggedResource) -> Option<&BTreeMap<String, String>> {
+    ///
+    /// An api and its stages are resources of ONE Region ([`super::api_in_region`]): `region`
+    /// is the Region the tag request was signed for, and an api of another Region is as
+    /// absent to it as one the account never held.
+    pub fn tags_of(
+        &self,
+        resource: &TaggedResource,
+        region: &str,
+    ) -> Option<&BTreeMap<String, String>> {
         match resource {
-            TaggedResource::Api { api_id } => self.apis.get(api_id).map(|api| &api.tags),
-            TaggedResource::Stage { api_id, stage_name } => self
-                .apis
-                .get(api_id)?
+            TaggedResource::Api { api_id } => {
+                super::api_in_region(&self.apis, region, api_id).map(|api| &api.tags)
+            }
+            TaggedResource::Stage { api_id, stage_name } => super::api_in_region(
+                &self.apis, region, api_id,
+            )?
                 .stages
                 .get(stage_name)
                 .map(|stage| &stage.tags),
@@ -155,12 +165,17 @@ impl ComAmazonawsApigatewayv2Apigatewayv2State {
     pub fn tags_of_mut(
         &mut self,
         resource: &TaggedResource,
+        region: &str,
     ) -> Option<&mut BTreeMap<String, String>> {
         match resource {
-            TaggedResource::Api { api_id } => self.apis.get_mut(api_id).map(|api| &mut api.tags),
-            TaggedResource::Stage { api_id, stage_name } => self
-                .apis
-                .get_mut(api_id)?
+            TaggedResource::Api { api_id } => {
+                super::api_in_region_mut(&mut self.apis, region, api_id).map(|api| &mut api.tags)
+            }
+            TaggedResource::Stage { api_id, stage_name } => super::api_in_region_mut(
+                &mut self.apis,
+                region,
+                api_id,
+            )?
                 .stages
                 .get_mut(stage_name)
                 .map(|stage| &mut stage.tags),

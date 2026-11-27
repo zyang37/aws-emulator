@@ -228,7 +228,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             // Unreachable in the assembled emulator — see the note in `create_api`.
             return Err(crate::scaffolded::Scaffolded::not_implemented(
@@ -239,9 +241,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // An integration is addressed by the api that owns it AND its own id, so an id
         // that names an integration of ANOTHER api is not found here either.
-        let stored = store
-            .apis
-            .get(&input.api_id)
+        let stored = crate::state::api_in_region(&store.apis, &region, &input.api_id)
             .and_then(|api| api.integrations.get(&input.integration_id));
         let Some(stored) = stored.map(crate::state::Integration::to_wire) else {
             return Err(GetIntegrationErrorModeled::NotFoundException(

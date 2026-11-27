@@ -181,7 +181,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
 
         let mut store = state.lock();
-        let Some(stored) = store.tags_of_mut(&resource) else {
+        let Some(stored) = store.tags_of_mut(&resource, &crate::state::request_region(ctx.parts())) else {
             // The ARN is well formed and names a kind this service tags, so what it
             // addresses is a resource that is not there — including one a delete has
             // already taken away. The sentence is the ARN-level one every tag operation
