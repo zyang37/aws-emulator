@@ -178,9 +178,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             system_time_to_date_time,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // The Region the request was signed for: the launch template it names is a regional
+        // resource, resolved only among the templates of this Region.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The type of resource to use for pre-provisioning the AMI for Windows fast
         // launch. Supported values include: snapshot, which is the default value"
@@ -284,6 +284,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             Some(requested) => {
                 let launch_template_id = resolve_launch_template_id(
                     &store,
+                    &region,
                     requested.launch_template_id.as_deref(),
                     requested.launch_template_name.as_deref(),
                 )?;

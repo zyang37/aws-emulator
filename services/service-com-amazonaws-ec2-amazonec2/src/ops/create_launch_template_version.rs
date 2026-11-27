@@ -185,9 +185,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             MAX_STORED_BYTES, MAX_USER_DATA_BYTES,
         };
 
-        // Nothing here depends on the Region: a launch template carries no Region member,
-        // and the principal `CreatedBy` reports is an IAM ARN, which is global.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request adds a version only to a
+        // template of the Region it was signed for, and one of another Region is not found.
+        // (The principal `CreatedBy` reports is an IAM ARN, which is global.)
+        let region = crate::state::request_region(ctx.parts());
 
         // Documented on `ClientToken`: "Constraint: Maximum 128 ASCII characters." The model
         // declares no `@length`, and the token is retained as a key of the idempotency map,
@@ -232,6 +233,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // way here as there.
         let launch_template_id = resolve_launch_template_id(
             &store,
+            &region,
             input.launch_template_id.as_deref(),
             input.launch_template_name.as_deref(),
         )?;

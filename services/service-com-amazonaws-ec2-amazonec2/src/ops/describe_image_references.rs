@@ -268,8 +268,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // recent version" (`ResourceTypeOption$OptionName`). The store keys versions by
         // their number, so the reverse iteration order IS newest first. Two versions
         // within that depth naming the same image are one reference of that template.
+        // Templates are regional: only this Region's templates reference anything here.
         if let Some(depth) = scope.launch_template_depth {
-            for record in store.launch_templates.values() {
+            for record in store
+                .launch_templates
+                .values()
+                .filter(|record| record.is_in_region(&region))
+            {
                 let mut referenced: ::std::collections::BTreeSet<&str> =
                     ::std::collections::BTreeSet::new();
                 for version in record.versions.values().rev().take(depth) {

@@ -345,7 +345,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 state::invalid_id_message(endpoint_id),
             ));
         }
-        let Some(endpoint) = store.vpc_endpoints.get(endpoint_id).cloned() else {
+        // A VPC endpoint is a REGIONAL resource (the Region of its VPC): one of another
+        // Region is not one this request can name, refused as an id no endpoint carried is.
+        let Some(endpoint) = store.vpc_endpoint_in_region(&region, endpoint_id).cloned() else {
             // The resource as the sentence a recorded refusal words it with names it: three
             // words, `Vpc Endpoint Id` ([`state::invalid_vpc_endpoint_id_not_found`], the one
             // writer of this refusal).

@@ -173,10 +173,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             require_service_state,
         };
 
-        // A launch template carries no Region member and this operation reads no other
-        // request metadata, so the Region the call is signed for selects only the response
-        // envelope.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request sees and names only the
+        // templates of the Region it was signed for. One of another Region is refused by id
+        // or by name exactly as a template the account does not hold is.
+        let region = crate::state::request_region(ctx.parts());
 
         // Matching cost is stored templates x filters x values x value length, and the
         // model bounds none of them (`FilterList` and `Filter$Values` carry no `@length`),
@@ -288,16 +288,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         if requested_ids
             .iter()
-            .any(|id| !store.launch_templates.contains_key(id.as_str()))
+            .any(|id| store.launch_template_in_region(&region, id.as_str()).is_none())
         {
             return Err(invalid_launch_template_id_not_found());
         }
         let wanted_names: HashSet<&str> = requested_names.iter().map(String::as_str).collect();
         if !wanted_names.is_empty() {
-            // The names the store holds, collected ONCE rather than rescanned per name.
+            // The names this Region holds, collected ONCE rather than rescanned per name.
             let stored_names: HashSet<&str> = store
                 .launch_templates
                 .values()
+                .filter(|record| record.is_in_region(&region))
                 .map(|record| record.launch_template_name())
                 .collect();
             if requested_names
@@ -346,7 +347,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let named_any = !wanted_ids.is_empty() || !wanted_names.is_empty();
         let mut budget = MatchBudget::new(MAX_FILTER_MATCH_STEPS);
         let mut selected: Vec<LaunchTemplate> = Vec::new();
-        for record in store.launch_templates.values() {
+        for record in store
+            .launch_templates
+            .values()
+            .filter(|record| record.is_in_region(&region))
+        {
             if budget.exhausted() {
                 break;
             }

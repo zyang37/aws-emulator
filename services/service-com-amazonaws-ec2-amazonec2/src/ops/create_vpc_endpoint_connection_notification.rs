@@ -146,9 +146,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; the endpoint or service, the topic and the
-        // events are each named by the request.
-        let _ = ctx;
+        // The endpoint or service, the topic and the events are each named by the request;
+        // a VPC endpoint is a REGIONAL resource, so the one named has to be of the Region
+        // this request was signed for.
+        let region = crate::state::request_region(ctx.parts());
         use crate::state;
 
         // Both `@required` members are modelled `clientOptional`, so a request that left one
@@ -237,7 +238,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             }
         }
         if let Some(vpc_endpoint_id) = input.vpc_endpoint_id.as_deref() {
-            if !store.vpc_endpoints.contains_key(vpc_endpoint_id) {
+            if !store.holds_vpc_endpoint_in_region(&region, vpc_endpoint_id) {
                 return Err(state::invalid_vpc_endpoint_id_not_found(vpc_endpoint_id));
             }
         }

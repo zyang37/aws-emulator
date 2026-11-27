@@ -835,16 +835,19 @@ fn resolve_pools(
             // template under is not a launch template id at all — the refusal this operation
             // answers for one, recorded by `ec2.create-fleet-contract`, and the same verdict
             // the describes of the account's launch templates give an unminted id.
+            //
+            // A launch template is regional, so a template of ANOTHER Region is one this
+            // fleet's Region does not hold, refused the same way.
             (Some(id), None) => {
                 if !launch_template_id_is_well_formed(id)
-                    || !store.launch_templates.contains_key(id)
+                    || store.launch_template_in_region(region, id).is_none()
                 {
                     return Err(specified_launch_template_id_is_malformed(id));
                 }
                 id.to_string()
             }
             (None, Some(name)) => store
-                .launch_template_id_for_name(name)
+                .launch_template_id_for_name_in_region(region, name)
                 .ok_or_else(invalid_launch_template_name_not_found)?,
         };
         let Some(record) = store.launch_templates.get(&template_id) else {

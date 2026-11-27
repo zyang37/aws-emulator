@@ -183,9 +183,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             carries_a_launch_parameter, require_service_state, validate_tag_size,
         };
 
-        // Nothing here depends on the Region: a launch template carries no Region member,
-        // and the principal `CreatedBy` reports is an IAM ARN, which is global.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: it is created in the Region this request
+        // was signed for, and its name is unique only within that Region. (The principal
+        // `CreatedBy` reports is an IAM ARN, which is global.)
+        let region = crate::state::request_region(ctx.parts());
 
         // `CreateLaunchTemplate$LaunchTemplateName` targets a plain `String`, so the
         // boundary validator enforces nothing on it, while every member that REPORTS or
@@ -328,8 +329,14 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // the same request answers with that template instead of creating a second one.
         // Looked up here and answered below the DryRun check, because a replay stores
         // nothing and so clears the ceilings a fresh create has to.
+        // A token is answered only by a template of THIS Region: a template of another Region
+        // is not one this request can name, so a token it minted replays nothing here.
         let replayed = match input.client_token.as_deref() {
-            Some(token) => store.launch_template_client_tokens.get(token).cloned(),
+            Some(token) => store
+                .launch_template_client_tokens
+                .get(token)
+                .filter(|minted| store.launch_template_in_region(&region, minted).is_some())
+                .cloned(),
             None => None,
         };
 
@@ -348,7 +355,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             ) {
                 return Err(refusal);
             }
-            if store.launch_template_id_for_name(&spec.name).is_some() {
+            if store
+                .launch_template_id_for_name_in_region(&region, &spec.name)
+                .is_some()
+            {
                 return Err(launch_template_name_already_exists());
             }
             if store.launch_templates.len() >= MAX_LAUNCH_TEMPLATES {
@@ -381,15 +391,17 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // it would not take is refused rather than reported as created: the two
                 // checks above have already told the caller which ceiling it is, and this is
                 // the same refusal for a store that filled up in between.
-                let launch_template_id = store.insert_launch_template(spec).ok_or_else(|| {
-                    launch_template_limit_exceeded(format!(
-                        "This emulator holds {} launch templates and {} of at most \
-                         {MAX_STORED_BYTES} bytes of caller-supplied data, so it cannot \
-                         store another launch template",
-                        store.launch_templates.len(),
-                        store.stored_bytes()
-                    ))
-                })?;
+                let launch_template_id = store
+                    .insert_launch_template_in_region(&region, spec)
+                    .ok_or_else(|| {
+                        launch_template_limit_exceeded(format!(
+                            "This emulator holds {} launch templates and {} of at most \
+                             {MAX_STORED_BYTES} bytes of caller-supplied data, so it cannot \
+                             store another launch template",
+                            store.launch_templates.len(),
+                            store.stored_bytes()
+                        ))
+                    })?;
                 if let Some(token) = input.client_token.clone() {
                     store
                         .launch_template_client_tokens

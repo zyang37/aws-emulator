@@ -136,10 +136,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — an endpoint
-        // is named by id, which is unique across Regions in this store. The store is reached
-        // through the engine held on `self`.
-        let _ = ctx;
+        // A VPC endpoint is a REGIONAL resource (the Region of its VPC), so this request
+        // deletes only endpoints of the Region it was signed for: an id of another Region's
+        // endpoint is reported unsuccessful exactly as an id no endpoint carried is.
+        let region = crate::state::request_region(ctx.parts());
         use crate::state;
 
         // Naming one endpoint twice asks for it once, which is what keeps the second mention
@@ -178,7 +178,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut unsuccessful: Vec<UnsuccessfulItem> = Vec::new();
         let mut deletable: Vec<String> = Vec::new();
         for endpoint_id in &requested {
-            if store.vpc_endpoints.contains_key(endpoint_id) {
+            if store.holds_vpc_endpoint_in_region(&region, endpoint_id) {
                 deletable.push(endpoint_id.clone());
                 continue;
             }

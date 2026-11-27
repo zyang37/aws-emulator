@@ -144,9 +144,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         use crate::scaffolded::Scaffolded;
         use crate::state::{require_service_state, resolve_launch_template_id};
 
-        // A launch template carries no Region member, so nothing here depends on the
-        // Region the request was signed for.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request deletes only a template of
+        // the Region it was signed for, and one of another Region is not found.
+        let region = crate::state::request_region(ctx.parts());
 
         // An empty value names nothing, so it is read as a parameter the request did not
         // give rather than as an id or a name to look up.
@@ -166,7 +166,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // flag asks whether the delete WOULD have succeeded, so one naming a template
         // that does not exist is refused with that reason instead.
         let launch_template_id =
-            resolve_launch_template_id(&store, launch_template_id, launch_template_name)?;
+            resolve_launch_template_id(&store, &region, launch_template_id, launch_template_name)?;
 
         if input.dry_run == Some(true) {
             return Err(Scaffolded::dry_run_operation());

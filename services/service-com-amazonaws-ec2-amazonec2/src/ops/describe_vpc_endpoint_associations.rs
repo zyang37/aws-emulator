@@ -146,10 +146,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — an
-        // association is named by id and carries the ARNs of what it associates itself. The
-        // store is reached through the engine held on `self`.
-        let _ = ctx;
+        // An association is named by id and carries the ARNs of what it associates itself,
+        // and it belongs to ONE VPC endpoint — a REGIONAL resource (the Region of its VPC) —
+        // so this request sees and names only the associations of endpoints of the Region it
+        // was signed for, and an endpoint id of another Region is refused as unknown.
+        let region = crate::state::request_region(ctx.parts());
         use crate::state;
 
         // Matching cost is filters x values x held values x stored associations, and the
@@ -263,7 +264,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             requested.iter().map(String::as_str).collect();
         if let Some(unknown) = named_ids
             .iter()
-            .find(|endpoint_id| !store.vpc_endpoints.contains_key(**endpoint_id))
+            .find(|endpoint_id| !store.holds_vpc_endpoint_in_region(&region, endpoint_id))
         {
             // The sentence every reader of a `VpcEndpointId` in this crate answers an
             // unresolvable one with, built from the id the REQUEST named
@@ -281,7 +282,12 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut budget = state::MatchBudget::new(state::MAX_FILTER_MATCH_STEPS);
         let compiled = compiled(&selectors);
         let mut selected: Vec<&VpcEndpointAssociation> = Vec::new();
-        for association in store.vpc_endpoint_associations.values() {
+        for association in store.vpc_endpoint_associations.values().filter(|association| {
+            association
+                .vpc_endpoint_id
+                .as_deref()
+                .is_some_and(|endpoint_id| store.holds_vpc_endpoint_in_region(&region, endpoint_id))
+        }) {
             if budget.exhausted() {
                 break;
             }

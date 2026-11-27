@@ -202,10 +202,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             resolve_launch_template_version, specified_launch_template_id_not_found,
         };
 
-        // A launch template version carries no Region member and this operation reads no
-        // other request metadata, so the Region the call is signed for selects only the
-        // response envelope.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request reads only the versions of
+        // templates of the Region it was signed for, and a template of another Region is
+        // refused by id or by name exactly as one the account does not hold is.
+        let region = crate::state::request_region(ctx.parts());
 
         // Matching cost is templates x versions x filters x values x value length, and the
         // model bounds none of them: every request-chosen factor is capped here, before any
@@ -404,21 +404,24 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // a template that has GONE: a caller that deleted a template and read its
                 // versions back is told that the template it specified does not exist.
                 let record = store
-                    .launch_templates
-                    .get(id)
+                    .launch_template_in_region(&region, id)
                     .ok_or_else(|| specified_launch_template_id_not_found(id))?;
                 vec![record]
             }
             TemplateSelector::Name(name) => {
                 let id = store
-                    .launch_template_id_for_name(name)
+                    .launch_template_id_for_name_in_region(&region, name)
                     .ok_or_else(invalid_launch_template_name_not_found)?;
                 let record = store.launch_templates.get(&id).ok_or_else(|| {
                     Scaffolded::internal_error(format!("launch template '{id}' is not stored"))
                 })?;
                 vec![record]
             }
-            TemplateSelector::EveryTemplate => store.launch_templates.values().collect(),
+            TemplateSelector::EveryTemplate => store
+                .launch_templates
+                .values()
+                .filter(|record| record.is_in_region(&region))
+                .collect(),
         };
 
         // "If this parameter is set to true, the output includes resources that are managed

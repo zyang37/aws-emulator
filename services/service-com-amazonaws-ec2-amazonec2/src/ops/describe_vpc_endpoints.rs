@@ -145,10 +145,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        // `ctx` carries request metadata only; this operation reads none of it — an
-        // endpoint is named by id and carries the Region of its service itself. The store
-        // is reached through the engine held on `self`.
-        let _ = ctx;
+        // A VPC endpoint is a REGIONAL resource — the Region of the VPC it was created in
+        // ([`crate::state::ComAmazonawsEc2Amazonec2State::vpc_endpoint_is_in_region`]) — so
+        // this request sees and names only the endpoints of the Region it was signed for. An
+        // id of another Region's endpoint is refused exactly as an id no endpoint carried is.
+        let region = crate::state::request_region(ctx.parts());
         use crate::state;
 
         // Matching cost is filters x values x held values x stored endpoints, and the model
@@ -263,7 +264,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             requested.iter().map(String::as_str).collect();
         if let Some(unknown) = named_ids
             .iter()
-            .find(|endpoint_id| !store.vpc_endpoints.contains_key(**endpoint_id))
+            .find(|endpoint_id| !store.holds_vpc_endpoint_in_region(&region, endpoint_id))
         {
             // The sentence is this resource's own — "The Vpc Endpoint Id '…' does not exist",
             // the wording AWS answers a describe naming an endpoint that does not exist with
@@ -281,7 +282,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut budget = state::MatchBudget::new(state::MAX_FILTER_MATCH_STEPS);
         let compiled = compiled(&selectors);
         let mut selected: Vec<&VpcEndpoint> = Vec::new();
-        for endpoint in store.vpc_endpoints.values() {
+        for endpoint in store
+            .vpc_endpoints
+            .values()
+            .filter(|endpoint| store.vpc_endpoint_is_in_region(endpoint, &region))
+        {
             if budget.exhausted() {
                 break;
             }
