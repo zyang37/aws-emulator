@@ -362,7 +362,7 @@ pub struct FunctionUrlTarget {
     pub request_path: String,
     /// The region the function is resolved in: the one the ADDRESS named, or the Region of the
     /// function holding the URL for an addressing that names none.
-    pub addressed_region: Option<String>,
+    pub addressed_region: String,
     /// The AUTHORITY of the address this URL was PUBLISHED at ([`announced_function_url`], as
     /// stored on the configuration): the address a client was handed and dials, port included
     /// where that address carries one — which is what the handler is told about, in the
@@ -456,7 +456,7 @@ fn target_of_record(
         // An addressing that names no Region (the URL's own published listener, dialed at a
         // bare `host:port`) reaches the function that HOLDS this configuration, which lives in
         // its own Region; one that names a Region resolves in that Region only.
-        addressed_region: Some(region.unwrap_or(&function.region).to_string()),
+        addressed_region: region.unwrap_or(&function.region).to_string(),
         announced_authority: announced_authority(&config.url, &function.region, &config.url_id),
     }
 }

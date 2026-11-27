@@ -25,8 +25,8 @@
 //! and re-exported from it, the way [`super::instance_record_in_region`] is.
 
 use super::{
-    network_border_group_of_region, region_of_zone_name, ComAmazonawsEc2Amazonec2State,
-    RecycledSnapshotRecord, SnapshotRecord, VolumeRecord,
+    network_border_group_of_region, ComAmazonawsEc2Amazonec2State, RecycledSnapshotRecord,
+    SnapshotRecord,
 };
 use crate::ops::types::{Address, NatGateway};
 
@@ -40,20 +40,6 @@ use crate::ops::types::{Address, NatGateway};
 /// caller.
 pub fn address_is_in_region(address: &Address, region: &str) -> bool {
     address.network_border_group.as_deref() == Some(network_border_group_of_region(region).as_str())
-}
-
-/// Whether the stored volume `volume` is in `region`: the Region of its Availability Zone,
-/// read through the crate's one answer to which Region a zone belongs to
-/// ([`region_of_zone_name`]), the same derivation [`super::instance_region`] makes for an
-/// instance. For the operations here that name a volume as the SOURCE of a snapshot, so a
-/// snapshot can only ever be taken of a volume of its own Region.
-pub fn volume_record_is_in_region(volume: &VolumeRecord, region: &str) -> bool {
-    volume
-        .view
-        .availability_zone
-        .as_deref()
-        .map(region_of_zone_name)
-        == Some(region)
 }
 
 impl ComAmazonawsEc2Amazonec2State {

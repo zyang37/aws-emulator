@@ -421,7 +421,7 @@ fn require_source_volume<'store, E>(
     let volume = crate::state::require_held_volume(store, volume_id)?;
     // A volume of ANOTHER Region is not one this request can name: it is as absent here as
     // an id no volume ever carried.
-    if !crate::state::volume_record_is_in_region(volume, region) {
+    if volume.region() != region {
         return Err(crate::state::invalid_volume_id_not_found(volume_id));
     }
     Ok(volume)

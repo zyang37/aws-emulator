@@ -742,18 +742,6 @@ impl ComAmazonawsCloudwatchlogsLogs20140328State {
             .map(|(_key, group)| group)
     }
 
-    /// The same log groups, to write. See [`Self::log_groups_in`].
-    pub fn log_groups_in_mut<'store>(
-        &'store mut self,
-        region: &str,
-    ) -> impl Iterator<Item = &'store mut LogGroupRecord> + 'store {
-        let region = region.to_string();
-        self.log_groups
-            .range_mut(RegionalKey::new(&region, "")..)
-            .take_while(move |(key, _group)| key.region == region)
-            .map(|(_key, group)| group)
-    }
-
     /// The delivery source `region`'s endpoint holds under `name`, if any.
     ///
     /// A delivery source belongs to the Region it was created in ([`RegionalKey`]), so a name

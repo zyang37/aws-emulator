@@ -596,12 +596,9 @@ impl<Eng: Send + Sync + 'static> FunctionUrlPlane<Eng> {
             &mut store,
             &target.function_name,
             qualifier.as_deref(),
-            // The region the caller ADDRESSED, which the published endpoint host carries;
-            // an addressing that carries none resolves under this service's default.
-            target
-                .addressed_region
-                .as_deref()
-                .unwrap_or(crate::state::DEFAULT_REGION),
+            // The region the caller ADDRESSED, or the function's own Region for an
+            // addressing that names none ([`crate::state::FunctionUrlTarget::addressed_region`]).
+            &target.addressed_region,
             now,
         ) else {
             return Err(Box::new(plane_error(
