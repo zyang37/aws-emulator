@@ -168,7 +168,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: this read reports, and resolves ids in, the Region the request
+        // was signed for alone.
+        let region = efs::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -186,7 +188,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // accepts an id or an ARN.
         let wanted_id = input.file_system_id.as_deref().map(efs::file_system_id_of);
         if let Some(id) = wanted_id {
-            if !state.file_systems.contains_key(id) {
+            if !state.holds_file_system_in_region(&region, id) {
                 return Err(not_found(efs::file_system_not_found_message(id)));
             }
         }
@@ -202,6 +204,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut matched: Vec<&efs::FileSystem> = state
             .file_systems
             .values()
+            .filter(|file_system| file_system.is_in_region(&region))
             .filter(|file_system| wanted_id.is_none_or(|id| file_system.file_system_id == id))
             .filter(|file_system| {
                 input

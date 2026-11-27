@@ -146,7 +146,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -155,7 +157,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut state = state.lock();
         state.materialize_due_transitions(now);
 
-        let Some(mount_target) = state.mount_targets.get(&input.mount_target_id) else {
+        let Some(mount_target) = state.mount_target_in_region(&region, &input.mount_target_id) else {
             return Err(
                 DescribeMountTargetSecurityGroupsErrorModeled::MountTargetNotFound(
                     MountTargetNotFound {

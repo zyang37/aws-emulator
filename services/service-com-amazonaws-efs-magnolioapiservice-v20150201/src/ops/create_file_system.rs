@@ -408,7 +408,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // FileSystemAlreadyExists error with the ID of the existing file system" — which
         // the modelled `FileSystemId` member carries, and the shared message
         // constructor names in the text.
-        if let Some(existing) = state.creation_tokens.get(&input.creation_token) {
+        if let Some(existing) = state
+            .creation_tokens
+            .get(&efs::token_key(&region, &input.creation_token))
+        {
             return Err(CreateFileSystemErrorModeled::FileSystemAlreadyExists(
                 FileSystemAlreadyExists {
                     error_code: "FileSystemAlreadyExists".to_string(),
@@ -424,7 +427,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         // The published quota: "File systems per account, per Region: 1,000". It also
         // bounds this store, so a repeated create cannot grow the process without limit.
-        if state.file_systems.len() >= efs::MAX_FILE_SYSTEMS_PER_REGION {
+        if state.file_system_count_in_region(&region) >= efs::MAX_FILE_SYSTEMS_PER_REGION {
             return Err(CreateFileSystemErrorModeled::FileSystemLimitExceeded(
                 FileSystemLimitExceeded {
                     error_code: "FileSystemLimitExceeded".to_string(),
@@ -517,7 +520,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let description = file_system.describe();
         state
             .creation_tokens
-            .insert(input.creation_token.clone(), file_system_id.clone());
+            .insert(efs::token_key(&region, &input.creation_token), file_system_id.clone());
         state.file_systems.insert(file_system_id, file_system);
         Ok(description)
     }

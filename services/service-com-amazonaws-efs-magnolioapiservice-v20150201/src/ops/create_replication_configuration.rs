@@ -217,7 +217,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "Specifies the Amazon EFS file system that you want to replicate" — the
         // member accepts either a file system id or its ARN.
         let source_id = efs::file_system_id_of(&input.source_file_system_id).to_string();
-        let Some(source) = state.file_systems.get(&source_id).cloned() else {
+        // The source is a file system of the Region this request was signed for: a
+        // configuration is created from the source's Region, and a file system of another
+        // Region is as absent here as an unknown id. (The destination is the one file
+        // system a request may name in another Region, below.)
+        let Some(source) = state.file_system_in_region(&request_region, &source_id).cloned() else {
             return Err(file_system_not_found(&source_id));
         };
         if source.life_cycle_state != efs::LIFE_CYCLE_AVAILABLE {
@@ -359,7 +363,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                 // The published quota: "File systems per account, per Region: 1,000".
                 // It also bounds this store, so a repeated create cannot grow the
                 // process without limit.
-                if state.file_systems.len() >= efs::MAX_FILE_SYSTEMS_PER_REGION {
+                if state.file_system_count_in_region(&destination_region)
+                    >= efs::MAX_FILE_SYSTEMS_PER_REGION
+                {
                     return Err(file_system_limit_exceeded(format!(
                         "this account already holds the maximum of {} file systems in \
                          Region {destination_region}",
@@ -478,7 +484,13 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             Some(file_system) => {
                 state
                     .creation_tokens
-                    .insert(file_system.creation_token.clone(), file_system.file_system_id.clone());
+                    .insert(
+                        efs::token_key(
+                            file_system.region().unwrap_or_default(),
+                            &file_system.creation_token,
+                        ),
+                        file_system.file_system_id.clone(),
+                    );
                 state
                     .file_systems
                     .insert(file_system.file_system_id.clone(), file_system);

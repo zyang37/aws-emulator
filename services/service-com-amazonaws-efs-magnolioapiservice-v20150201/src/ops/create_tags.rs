@@ -169,7 +169,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -192,7 +194,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // point.
         let file_system_id = efs::file_system_id_of(&input.file_system_id).to_string();
         let resource = efs::TaggedResource::FileSystem(&file_system_id);
-        let Some(held) = state.tags_of(resource) else {
+        let Some(held) = state.tags_of(&region, resource) else {
             return Err(not_found(efs::file_system_not_found_message(
                 &file_system_id,
             )));
@@ -213,7 +215,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // re-deriving the `Name` the description reports from the `Name` tag ("If you add
         // the Name tag to your file system, Amazon EFS returns it in the response to the
         // DescribeFileSystems operation").
-        let Some(mut record) = state.tagged_record_mut(resource) else {
+        let Some(mut record) = state.tagged_record_mut(&region, resource) else {
             return Err(not_found(efs::file_system_not_found_message(
                 &file_system_id,
             )));

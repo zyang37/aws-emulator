@@ -168,7 +168,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -180,7 +182,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The ID of the source file system in the replication configuration" — the
         // member accepts an id or an ARN.
         let source_id = efs::file_system_id_of(&input.source_file_system_id).to_string();
-        if !state.file_systems.contains_key(&source_id) {
+        // A configuration is deleted from either side's Region; a source this account holds
+        // in no Region the request can see, or one whose configuration has no side in the
+        // request's Region, is as absent as an unknown id.
+        let visible = state.holds_file_system_in_region(&region, &source_id)
+            || state
+                .replications
+                .get(&source_id)
+                .is_some_and(|replication| replication.is_seen_in(&region));
+        if !state.file_systems.contains_key(&source_id) || !visible {
             return Err(file_system_not_found(&source_id));
         }
         // `DeletionMode` chooses whether the configuration is deleted "from both the

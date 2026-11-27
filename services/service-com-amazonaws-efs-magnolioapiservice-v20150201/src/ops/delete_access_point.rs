@@ -162,7 +162,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -179,7 +181,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Amazon Web Services account": once an accepted deletion has completed the
         // record is gone, so a further delete of that id is refused rather than accepted
         // again — acceptance is conditional on the access point still being there.
-        let Some(access_point) = state.access_points.get_mut(&access_point_id) else {
+        let Some(access_point) = state.access_point_in_region_mut(&region, &access_point_id) else {
             return Err(DeleteAccessPointErrorModeled::AccessPointNotFound(
                 AccessPointNotFound {
                     error_code: "AccessPointNotFound".to_string(),

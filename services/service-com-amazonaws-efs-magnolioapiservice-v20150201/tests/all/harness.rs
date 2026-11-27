@@ -82,6 +82,17 @@ impl Emulator {
         }
     }
 
+    /// The SAME emulator — one engine, one router, one account — addressed through another
+    /// Region's endpoint: every request this handle sends is signed for `region`. What a
+    /// suite uses to ask whether a resource of one Region is seen or named from another.
+    pub fn in_other_region(&self, region: &str) -> Self {
+        Self {
+            router: self.router.clone(),
+            engine: Arc::clone(&self.engine),
+            region: region.to_string(),
+        }
+    }
+
     /// The NFS client programs this service hands the component that reaches into a machine
     /// standing in `vpc_id`, with the exports this data plane offers read AT `at` — the seam
     /// a guest's own shell session performs `mount` and `umount` through.

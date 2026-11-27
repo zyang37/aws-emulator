@@ -269,7 +269,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // required `AccessPointId`, so nothing is lost by it. Contrast
         // `FileSystemAlreadyExists`, whose refusal DOES carry a request-derived sentence;
         // see `crate::state::file_system_already_exists_message`.
-        if let Some(existing) = state.access_point_tokens.get(&input.client_token) {
+        if let Some(existing) = state
+            .access_point_tokens
+            .get(&efs::token_key(&region, &input.client_token))
+        {
             return Err(CreateAccessPointErrorModeled::AccessPointAlreadyExists(
                 AccessPointAlreadyExists {
                     error_code: "AccessPointAlreadyExists".to_string(),
@@ -284,7 +287,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // provides access to" as an id or an ARN; both name the same file system, and
         // the message names that one.
         let file_system_id = efs::file_system_id_of(&input.file_system_id).to_string();
-        let Some(file_system) = state.file_systems.get(&file_system_id) else {
+        // A file system of another Region is as absent to this request as an unknown id.
+        let Some(file_system) = state.file_system_in_region(&region, &file_system_id) else {
             return Err(CreateAccessPointErrorModeled::FileSystemNotFound(
                 FileSystemNotFound {
                     error_code: "FileSystemNotFound".to_string(),
@@ -371,7 +375,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // a call that was turned away.
         state
             .access_point_tokens
-            .insert(input.client_token.clone(), access_point_id.clone());
+            .insert(efs::token_key(&region, &input.client_token), access_point_id.clone());
         state.access_points.insert(access_point_id, access_point);
         Ok(description)
     }

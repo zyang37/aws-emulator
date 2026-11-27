@@ -174,7 +174,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -210,7 +212,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         if let Some(mount_target_id) = input.mount_target_id.as_deref() {
-            if !state.mount_targets.contains_key(mount_target_id) {
+            if state.mount_target_in_region(&region, mount_target_id).is_none() {
                 return Err(DescribeMountTargetsErrorModeled::MountTargetNotFound(
                     MountTargetNotFound {
                         error_code: "MountTargetNotFound".to_string(),
@@ -223,7 +225,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
 
         let wanted_file_system = input.file_system_id.as_deref().map(efs::file_system_id_of);
         if let Some(file_system_id) = wanted_file_system {
-            if !state.file_systems.contains_key(file_system_id) {
+            if !state.holds_file_system_in_region(&region, file_system_id) {
                 return Err(DescribeMountTargetsErrorModeled::FileSystemNotFound(
                     FileSystemNotFound {
                         error_code: "FileSystemNotFound".to_string(),
@@ -237,6 +239,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let mut matched: Vec<&efs::MountTarget> = state
             .mount_targets
             .values()
+            .filter(|mount_target| mount_target.is_in_region(&region))
             .filter(|mount_target| {
                 wanted_file_system.is_none_or(|id| mount_target.file_system_id == id)
             })

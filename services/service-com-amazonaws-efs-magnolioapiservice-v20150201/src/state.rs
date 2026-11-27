@@ -412,6 +412,19 @@ pub struct FileSystem {
 }
 
 impl FileSystem {
+    /// The Region this file system lives in: the one its ARN was minted for, which is the
+    /// Region the creating request was signed for (`CreateFileSystem`) or the destination
+    /// Region a replication configuration created it in. EFS is a regional service, so this
+    /// is the only Region whose requests see or name the file system.
+    pub fn region(&self) -> Option<&str> {
+        arn_region(&self.file_system_arn)
+    }
+
+    /// Whether a request signed for `region` can see or name this file system.
+    pub fn is_in_region(&self, region: &str) -> bool {
+        self.region() == Some(region)
+    }
+
     /// This record as the modelled `FileSystemDescription`.
     pub fn describe(&self) -> CreateFileSystemOutput {
         CreateFileSystemOutput {
@@ -578,6 +591,19 @@ impl ReplicationConfiguration {
                 .iter()
                 .any(|destination| destination.file_system_id == file_system_id)
     }
+
+    /// Whether a request signed for `region` sees this configuration: a replication
+    /// configuration joins a file system of one Region to a file system that may be in
+    /// another, and each side's Region reports it ("You can view the replication
+    /// configuration from either the source or destination Region"), while a Region
+    /// holding neither side does not.
+    pub fn is_seen_in(&self, region: &str) -> bool {
+        self.source_file_system_region == region
+            || self
+                .destinations
+                .iter()
+                .any(|destination| destination.region == region)
+    }
 }
 
 /// One stored EFS mount target.
@@ -602,6 +628,15 @@ pub struct MountTarget {
 }
 
 impl MountTarget {
+    /// Whether a request signed for `region` can see or name this mount target. A mount
+    /// target is placed in a subnet of its file system's Region, so the Availability Zone
+    /// it reports is a zone of that Region — the fact that places it without a second
+    /// lookup.
+    pub fn is_in_region(&self, region: &str) -> bool {
+        split_availability_zone_name(&self.availability_zone_name)
+            .is_some_and(|(zone_region, _)| zone_region == region)
+    }
+
     /// This record as the modelled `MountTargetDescription`.
     pub fn describe(&self) -> CreateMountTargetOutput {
         CreateMountTargetOutput {
@@ -659,6 +694,12 @@ pub fn posix_identity(requested: Option<PosixUser>) -> Option<PosixUser> {
 }
 
 impl AccessPoint {
+    /// Whether a request signed for `region` can see or name this access point: the
+    /// Region its ARN was minted for, which is its file system's.
+    pub fn is_in_region(&self, region: &str) -> bool {
+        arn_region(&self.access_point_arn) == Some(region)
+    }
+
     /// This record as the modelled `AccessPointDescription`.
     pub fn describe(&self) -> CreateAccessPointOutput {        CreateAccessPointOutput {
             client_token: Some(self.client_token.clone()),
@@ -722,14 +763,17 @@ fn hex_of(seed: u64) -> String {
 pub struct ComAmazonawsEfsMagnolioapiserviceV20150201State {
     /// Keyed by `fs-…` id.
     pub file_systems: BTreeMap<String, FileSystem>,
-    /// `CreationToken` -> `fs-…` id; backs CreateFileSystem's idempotency rule.
-    pub creation_tokens: BTreeMap<String, String>,
+    /// `(Region, CreationToken)` -> `fs-…` id; backs CreateFileSystem's idempotency rule.
+    /// A token is unique within ONE Region ([`token_key`]): the same token creates one file
+    /// system in each Region, as every other regional EFS fact is per Region.
+    pub creation_tokens: BTreeMap<(String, String), String>,
     /// Keyed by `fsmt-…` id.
     pub mount_targets: BTreeMap<String, MountTarget>,
     /// Keyed by `fsap-…` id.
     pub access_points: BTreeMap<String, AccessPoint>,
-    /// `ClientToken` -> `fsap-…` id; backs CreateAccessPoint's idempotency rule.
-    pub access_point_tokens: BTreeMap<String, String>,
+    /// `(Region, ClientToken)` -> `fsap-…` id; backs CreateAccessPoint's idempotency rule,
+    /// per Region like [`Self::creation_tokens`].
+    pub access_point_tokens: BTreeMap<(String, String), String>,
     /// Keyed by the SOURCE `fs-…` id — the resource a replication configuration is
     /// addressed by, and the key its uniqueness rule is stated over: "A file system can
     /// be part of only one replication configuration."
@@ -813,10 +857,12 @@ impl ComAmazonawsEfsMagnolioapiserviceV20150201State {
             .collect();
         for access_point_id in completed {
             if let Some(removed) = self.access_points.remove(&access_point_id) {
-                if self.access_point_tokens.get(&removed.client_token)
-                    == Some(&removed.access_point_id)
-                {
-                    self.access_point_tokens.remove(&removed.client_token);
+                let key = token_key(
+                    arn_region(&removed.access_point_arn).unwrap_or_default(),
+                    &removed.client_token,
+                );
+                if self.access_point_tokens.get(&key) == Some(&removed.access_point_id) {
+                    self.access_point_tokens.remove(&key);
                 }
             }
         }
@@ -829,6 +875,77 @@ impl ComAmazonawsEfsMagnolioapiserviceV20150201State {
                 }
             }
         }
+    }
+
+    /// The stored file system `file_system_id` names IN `region`, or `None` when the
+    /// account holds no file system of that id there — a file system of another Region is
+    /// as absent to this request as an id no file system ever carried, so the caller answers
+    /// it with the same `FileSystemNotFound`.
+    pub fn file_system_in_region(&self, region: &str, file_system_id: &str) -> Option<&FileSystem> {
+        self.file_systems
+            .get(file_system_id)
+            .filter(|file_system| file_system.is_in_region(region))
+    }
+
+    /// See [`Self::file_system_in_region`], for a write.
+    pub fn file_system_in_region_mut(
+        &mut self,
+        region: &str,
+        file_system_id: &str,
+    ) -> Option<&mut FileSystem> {
+        self.file_systems
+            .get_mut(file_system_id)
+            .filter(|file_system| file_system.is_in_region(region))
+    }
+
+    /// Whether the account holds a file system of `file_system_id` in `region`.
+    pub fn holds_file_system_in_region(&self, region: &str, file_system_id: &str) -> bool {
+        self.file_system_in_region(region, file_system_id).is_some()
+    }
+
+    /// How many file systems the account holds in `region` — what the published quota
+    /// ("File systems per account, per Region: 1,000") counts.
+    pub fn file_system_count_in_region(&self, region: &str) -> usize {
+        self.file_systems
+            .values()
+            .filter(|file_system| file_system.is_in_region(region))
+            .count()
+    }
+
+    /// The stored mount target `mount_target_id` names IN `region`, or `None`.
+    pub fn mount_target_in_region(&self, region: &str, mount_target_id: &str) -> Option<&MountTarget> {
+        self.mount_targets
+            .get(mount_target_id)
+            .filter(|mount_target| mount_target.is_in_region(region))
+    }
+
+    /// See [`Self::mount_target_in_region`], for a write.
+    pub fn mount_target_in_region_mut(
+        &mut self,
+        region: &str,
+        mount_target_id: &str,
+    ) -> Option<&mut MountTarget> {
+        self.mount_targets
+            .get_mut(mount_target_id)
+            .filter(|mount_target| mount_target.is_in_region(region))
+    }
+
+    /// The stored access point `access_point_id` names IN `region`, or `None`.
+    pub fn access_point_in_region(&self, region: &str, access_point_id: &str) -> Option<&AccessPoint> {
+        self.access_points
+            .get(access_point_id)
+            .filter(|access_point| access_point.is_in_region(region))
+    }
+
+    /// See [`Self::access_point_in_region`], for a write.
+    pub fn access_point_in_region_mut(
+        &mut self,
+        region: &str,
+        access_point_id: &str,
+    ) -> Option<&mut AccessPoint> {
+        self.access_points
+            .get_mut(access_point_id)
+            .filter(|access_point| access_point.is_in_region(region))
     }
 
     /// The replication configuration `file_system_id` takes part in, as its source or as
@@ -914,13 +1031,14 @@ impl ComAmazonawsEfsMagnolioapiserviceV20150201State {
     }
 
     /// The access points of one file system in creation order — or, when
-    /// `file_system_id` is `None`, every stored access point in that same order. The one
-    /// way this service lists access points, so a filtered and an unfiltered read cannot
-    /// order them differently.
-    pub fn access_points_of(&self, file_system_id: Option<&str>) -> Vec<AccessPoint> {
+    /// `file_system_id` is `None`, every access point the account holds in `region`, in
+    /// that same order. The one way this service lists access points, so a filtered and an
+    /// unfiltered read cannot order them differently, and no read lists another Region's.
+    pub fn access_points_of(&self, region: &str, file_system_id: Option<&str>) -> Vec<AccessPoint> {
         let mut access_points: Vec<AccessPoint> = self
             .access_points
             .values()
+            .filter(|access_point| access_point.is_in_region(region))
             .filter(|access_point| {
                 file_system_id.is_none_or(|id| access_point.file_system_id == id)
             })
@@ -954,33 +1072,38 @@ impl ComAmazonawsEfsMagnolioapiserviceV20150201State {
         true
     }
 
-    /// The tag set the resource a `ResourceId` names holds, or `None` when this store
-    /// holds no such resource. The one way a tag set is read, so every reporting
-    /// operation reads the set the writes left.
-    pub fn tags_of(&self, resource: TaggedResource<'_>) -> Option<&[Tag]> {
+    /// The tag set the resource a `ResourceId` names holds in `region`, or `None` when this
+    /// store holds no such resource there. The one way a tag set is read, so every
+    /// reporting operation reads the set the writes left, and a resource of another Region
+    /// is as absent to a tag read as an id nothing carries.
+    pub fn tags_of(&self, region: &str, resource: TaggedResource<'_>) -> Option<&[Tag]> {
         match resource {
-            TaggedResource::FileSystem(id) => {
-                self.file_systems.get(id).map(|held| held.tags.as_slice())
-            }
-            TaggedResource::AccessPoint(id) => {
-                self.access_points.get(id).map(|held| held.tags.as_slice())
-            }
+            TaggedResource::FileSystem(id) => self
+                .file_system_in_region(region, id)
+                .map(|held| held.tags.as_slice()),
+            TaggedResource::AccessPoint(id) => self
+                .access_point_in_region(region, id)
+                .map(|held| held.tags.as_slice()),
         }
     }
 
     /// The same resource's tag set for a WRITE, together with the `Name` its description
     /// derives from the `Name` tag; see [`TaggedRecordMut`]. `None` when this store holds
-    /// no such resource.
-    pub fn tagged_record_mut(&mut self, resource: TaggedResource<'_>) -> Option<TaggedRecordMut<'_>> {
+    /// no such resource in `region`.
+    pub fn tagged_record_mut(
+        &mut self,
+        region: &str,
+        resource: TaggedResource<'_>,
+    ) -> Option<TaggedRecordMut<'_>> {
         match resource {
             TaggedResource::FileSystem(id) => {
-                self.file_systems.get_mut(id).map(|held| TaggedRecordMut {
+                self.file_system_in_region_mut(region, id).map(|held| TaggedRecordMut {
                     tags: &mut held.tags,
                     name: &mut held.name,
                 })
             }
             TaggedResource::AccessPoint(id) => {
-                self.access_points.get_mut(id).map(|held| TaggedRecordMut {
+                self.access_point_in_region_mut(region, id).map(|held| TaggedRecordMut {
                     tags: &mut held.tags,
                     name: &mut held.name,
                 })
@@ -1036,6 +1159,14 @@ pub fn file_system_id_of(value: &str) -> &str {
 /// — the Region a resource this emulator minted an ARN for lives in.
 pub fn arn_region(arn: &str) -> Option<&str> {
     arn.split(':').nth(3).filter(|region| !region.is_empty())
+}
+
+/// The key an idempotency token is held under: the token together with the Region of the
+/// request that presented it. A `CreationToken` or `ClientToken` is unique within one
+/// Region, so the same token names one resource in each Region and a create in one Region
+/// never answers with another Region's resource.
+pub fn token_key(region: &str, token: &str) -> (String, String) {
+    (region.to_string(), token.to_string())
 }
 
 /// An `AccessPointId` member accepts an id or an ARN; reduce either to the bare id.
