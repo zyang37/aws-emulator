@@ -44,6 +44,14 @@ pub mod apis;
 /// lifecycle that service reports.
 pub mod functions;
 
+/// `AWS::Lambda::EventSourceMapping`, whose create stands a poller up in AWS Lambda and whose
+/// own lifecycle (`Creating`, `Updating`, `Deleting`) that service reports.
+pub mod event_source_mappings;
+
+/// `AWS::RDS::DBInstance`, whose create provisions a database engine in Amazon RDS and whose
+/// own lifecycle (`creating`, `modifying`, `deleting`) that service reports.
+pub mod db_instances;
+
 use ::std::time::SystemTime;
 
 use ::serde_json::Value;
@@ -239,6 +247,8 @@ pub fn identifier_property(type_name: &str) -> Option<&'static str> {
         stacks::TYPE_NAME => Some(stacks::IDENTIFIER_PROPERTY),
         apis::TYPE_NAME => Some(apis::IDENTIFIER_PROPERTY),
         functions::TYPE_NAME => Some(functions::IDENTIFIER_PROPERTY),
+        event_source_mappings::TYPE_NAME => Some(event_source_mappings::IDENTIFIER_PROPERTY),
+        db_instances::TYPE_NAME => Some(db_instances::IDENTIFIER_PROPERTY),
         _ => None,
     }
 }
@@ -284,6 +294,10 @@ impl Resolution {
             stacks::TYPE_NAME => stacks::read(ctx, region, identifier).await,
             apis::TYPE_NAME => apis::read(ctx, region, identifier).await,
             functions::TYPE_NAME => functions::read(ctx, region, identifier).await,
+            event_source_mappings::TYPE_NAME => {
+                event_source_mappings::read(ctx, region, identifier).await
+            }
+            db_instances::TYPE_NAME => db_instances::read(ctx, region, identifier).await,
             _ => return Self::Stored,
         };
         let Some(identifier_property) = identifier_property(type_name) else {
@@ -307,6 +321,10 @@ pub async fn page(
         stacks::TYPE_NAME => stacks::list(ctx, region, after, limit).await,
         apis::TYPE_NAME => apis::list(ctx, region, after, limit).await,
         functions::TYPE_NAME => functions::list(ctx, region, after, limit).await,
+        event_source_mappings::TYPE_NAME => {
+            event_source_mappings::list(ctx, region, after, limit).await
+        }
+        db_instances::TYPE_NAME => db_instances::list(ctx, region, after, limit).await,
         _ => return None,
     };
     let identifier_property = identifier_property(type_name)?;
@@ -584,6 +602,18 @@ pub async fn settle<Eng: Send + Sync + 'static>(
                 functions::TYPE_NAME => {
                     functions::progress(ctx, &work.region, &identifier, &work.operation).await
                 }
+                event_source_mappings::TYPE_NAME => {
+                    event_source_mappings::progress(
+                        ctx,
+                        &work.region,
+                        &identifier,
+                        &work.operation,
+                    )
+                    .await
+                }
+                db_instances::TYPE_NAME => {
+                    db_instances::progress(ctx, &work.region, &identifier, &work.operation).await
+                }
                 // No owning API answers for this type, so there is no lifecycle to follow:
                 // the request fails rather than being read against another type's service.
                 other => Progress::Failed(unanswered(other)),
@@ -671,6 +701,50 @@ pub async fn settle<Eng: Send + Sync + 'static>(
                 )
                 .await
             }
+            (event_source_mappings::TYPE_NAME, crate::state::OPERATION_DELETE) => {
+                event_source_mappings::delete(ctx, &work.region, &identifier)
+                    .await
+                    .map(|()| identifier.clone())
+            }
+            (event_source_mappings::TYPE_NAME, crate::state::OPERATION_UPDATE) => {
+                event_source_mappings::update(
+                    ctx,
+                    &work.region,
+                    &identifier,
+                    &work.properties.clone().unwrap_or_default(),
+                )
+                .await
+                .map(|()| identifier.clone())
+            }
+            (event_source_mappings::TYPE_NAME, _) => {
+                event_source_mappings::create(
+                    ctx,
+                    &work.region,
+                    &work.properties.clone().unwrap_or_default(),
+                )
+                .await
+            }
+            (db_instances::TYPE_NAME, crate::state::OPERATION_DELETE) => {
+                db_instances::delete(ctx, &work.region, &identifier)
+                    .await
+                    .map(|()| identifier.clone())
+            }
+            (db_instances::TYPE_NAME, crate::state::OPERATION_UPDATE) => db_instances::update(
+                ctx,
+                &work.region,
+                &identifier,
+                &work.properties.clone().unwrap_or_default(),
+            )
+            .await
+            .map(|()| identifier.clone()),
+            (db_instances::TYPE_NAME, _) => {
+                db_instances::create(
+                    ctx,
+                    &work.region,
+                    &work.properties.clone().unwrap_or_default(),
+                )
+                .await
+            }
             (other, _) => Err(unanswered(other)),
         };
         match started {
@@ -714,6 +788,11 @@ mod tests {
             (stacks::TYPE_NAME, stacks::IDENTIFIER_PROPERTY),
             (apis::TYPE_NAME, apis::IDENTIFIER_PROPERTY),
             (functions::TYPE_NAME, functions::IDENTIFIER_PROPERTY),
+            (
+                event_source_mappings::TYPE_NAME,
+                event_source_mappings::IDENTIFIER_PROPERTY,
+            ),
+            (db_instances::TYPE_NAME, db_instances::IDENTIFIER_PROPERTY),
         ] {
             assert_eq!(
                 identifier_property(type_name),
