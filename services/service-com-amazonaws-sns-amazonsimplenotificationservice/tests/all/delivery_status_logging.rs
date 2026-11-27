@@ -1317,8 +1317,7 @@ async fn invocations_within(emulator: &Emulator, function: &str) -> usize {
                 .state::<ComAmazonawsLambdaAwsgirapiserviceState>();
             let store = state.lock();
             store
-                .functions
-                .get(function)
+                .function(REGION, function)
                 .map(|record| record.async_invocations.len())
                 .unwrap_or_default()
         };

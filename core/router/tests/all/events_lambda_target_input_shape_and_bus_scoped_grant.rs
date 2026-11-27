@@ -233,7 +233,7 @@ fn handed_to(engine: &Arc<engine::InMemoryEngine>, function: &str) -> Vec<String
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .function("us-east-1", function)
+        .function(REGION, function)
         .map(|record| {
             record
                 .async_invocations

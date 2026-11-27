@@ -178,8 +178,7 @@ impl Emulator {
             let settled = {
                 let store = state.lock();
                 store
-                    .functions
-                    .get(function)
+                    .function("us-east-1", function)
                     .map(|record| {
                         record.async_invocations.iter().any(|entry| {
                             !matches!(

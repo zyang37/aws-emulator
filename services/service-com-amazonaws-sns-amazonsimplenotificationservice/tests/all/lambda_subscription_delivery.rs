@@ -394,8 +394,7 @@ fn events_of(emulator: &Emulator, function: &str) -> Vec<Value> {
         .state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function(REGION, function)
         .map(|record| {
             record
                 .async_invocations

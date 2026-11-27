@@ -1199,8 +1199,7 @@ async fn a_write_invokes_the_function_a_lambda_configuration_names() {
                 .state::<service_com_amazonaws_lambda_awsgirapiservice::state::ComAmazonawsLambdaAwsgirapiserviceState>();
             let store = state.lock();
             store
-                .functions
-                .get(function)
+                .function(REGION, function)
                 .and_then(|record| record.async_invocations.front().cloned())
         };
         if let Some(invocation) = queued {

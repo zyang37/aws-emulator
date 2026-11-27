@@ -348,8 +348,7 @@ fn queued_invocations(emulator: &Emulator, function: &str) -> usize {
         .state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function(REGION, function)
         .map_or(0, |record| record.async_invocations.len())
 }
 

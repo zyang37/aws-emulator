@@ -264,14 +264,14 @@ async fn a_gateway_target_requires_the_lambda_function_it_names_to_exist() {
             "ValidationException",
         ),
         (
-            // The ARN's Region chooses which Lambda endpoint is asked. This emulator's
-            // Lambda holds one store rather than one per Region, so the same name is
-            // found through either endpoint; what decides is whether a function of that
-            // name was created at all.
+            // The ARN's Region chooses which Lambda endpoint is asked, and Lambda is a
+            // regional service: the function was created in REGION, so the same name
+            // names no function in another Region and the target is refused like any
+            // other function that does not exist there.
             "the same function name through another Region's endpoint",
             format!("arn:aws:lambda:eu-west-1:{ACCOUNT}:function:mcp-tools"),
-            202,
-            "",
+            400,
+            "ValidationException",
         ),
         (
             "a name nothing created, through another Region's endpoint",

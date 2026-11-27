@@ -533,8 +533,7 @@ pub(crate) fn invoked_payloads(
     let state = engine.state::<ComAmazonawsLambdaAwsgirapiserviceState>();
     let store = state.lock();
     store
-        .functions
-        .get(function)
+        .function(REGION, function)
         .map(|record| {
             record
                 .async_invocations
