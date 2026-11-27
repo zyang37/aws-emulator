@@ -445,8 +445,11 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
                     // launch template at all — and a name's lookup, as well as the sentence
                     // an id that named a template the account no longer holds is refused
                     // with.
+                    // A launch template is regional: the launch resolves one of the Region it
+                    // was signed for, and a template of another Region is not found.
                     let launch_template_id = crate::state::resolve_launch_template_id(
                         &store,
+                        &request_region(ctx.parts()),
                         specification.launch_template_id.as_deref(),
                         specification.launch_template_name.as_deref(),
                     )?;

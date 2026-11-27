@@ -1620,9 +1620,29 @@ impl ComAmazonawsEc2Amazonec2State {
                 versions,
                 highest_version_minted: FIRST_LAUNCH_TEMPLATE_VERSION,
                 payload_bytes,
+                region: None,
             },
         );
         self.add_stored_bytes(payload_bytes);
+        Some(launch_template_id)
+    }
+
+    /// Store a launch template IN `region` — the Region the `CreateLaunchTemplate` that
+    /// creates it was signed for — and answer the `LaunchTemplateId` it was given.
+    ///
+    /// [`Self::insert_launch_template`] on the same terms (`None` means nothing was
+    /// written), with the template then placed in `region` ([`LaunchTemplateRecord::region`])
+    /// before any other request can read it: the store is behind one lock, so no reader sees
+    /// the record between the two writes.
+    pub fn insert_launch_template_in_region(
+        &mut self,
+        region: &str,
+        spec: LaunchTemplateSpec,
+    ) -> Option<String> {
+        let launch_template_id = self.insert_launch_template(spec)?;
+        if let Some(record) = self.launch_templates.get_mut(&launch_template_id) {
+            record.region = Some(region.to_string());
+        }
         Some(launch_template_id)
     }
 
@@ -1749,15 +1769,46 @@ impl ComAmazonawsEc2Amazonec2State {
         Some(record.template.clone())
     }
 
-    /// The id of the launch template this account holds under `name`, if it holds one.
+    /// The id of a launch template this account holds under `name` in ANY Region, if it
+    /// holds one.
     ///
-    /// A scan of the store, which [`MAX_LAUNCH_TEMPLATES`] bounds; a name names at most one
-    /// template, because a create that reuses one is refused.
+    /// A scan of the store, which [`MAX_LAUNCH_TEMPLATES`] bounds. A name is unique only
+    /// within a Region ([`Self::launch_template_id_for_name_in_region`], which every EC2
+    /// request asks), so where two Regions hold the name this answers the template with the
+    /// lowest id. Kept for the services that reach into this store without a Region of their
+    /// own (Amazon EC2 Auto Scaling resolves a group's template through it).
     pub fn launch_template_id_for_name(&self, name: &str) -> Option<String> {
         self.launch_templates
             .values()
             .find(|record| record.launch_template_name() == name)
             .map(|record| record.launch_template_id().to_string())
+    }
+
+    /// The id of the launch template this account holds under `name` in `region`, if it
+    /// holds one there.
+    ///
+    /// A launch template is a regional resource, so its name is unique within a Region — a
+    /// create that reuses a name the Region already holds is refused — and the same name may
+    /// be held once in every Region. This is both what a create asks before storing a
+    /// duplicate and how a request that names a template by name resolves it.
+    pub fn launch_template_id_for_name_in_region(&self, region: &str, name: &str) -> Option<String> {
+        self.launch_templates
+            .values()
+            .find(|record| record.is_in_region(region) && record.launch_template_name() == name)
+            .map(|record| record.launch_template_id().to_string())
+    }
+
+    /// The stored launch template `launch_template_id` names in `region`, or `None` when the
+    /// account holds no template under that id there — a template of ANOTHER Region is not
+    /// one a request signed for this one can name.
+    pub fn launch_template_in_region(
+        &self,
+        region: &str,
+        launch_template_id: &str,
+    ) -> Option<&LaunchTemplateRecord> {
+        self.launch_templates
+            .get(launch_template_id)
+            .filter(|record| record.is_in_region(region))
     }
 
     /// Remove the launch template `launch_template_id` names — with every version it holds,
@@ -2889,9 +2940,26 @@ pub struct LaunchTemplateRecord {
     /// The caller-chosen bytes this record retains, counted into the store's budget while
     /// it is stored.
     pub payload_bytes: usize,
+    /// The Region the template was created in: the Region the `CreateLaunchTemplate` that
+    /// stored it was signed for ([`ComAmazonawsEc2Amazonec2State::insert_launch_template_in_region`]).
+    /// A launch template is a REGIONAL resource and the modelled [`LaunchTemplate`] shape
+    /// carries no member for it, so it is held beside the view: a request signed for another
+    /// Region neither sees nor names it, and the same name may be held once in every Region.
+    ///
+    /// `None` for a template seeded straight into the store through
+    /// [`ComAmazonawsEc2Amazonec2State::insert_launch_template`] (another service's test
+    /// fixture writes one that way): no request placed it, so it is seen from every Region,
+    /// the way every template was before templates were placed.
+    pub region: Option<String>,
 }
 
 impl LaunchTemplateRecord {
+    /// Whether this template is one a request signed for `region` can see or name
+    /// ([`Self::region`]).
+    pub fn is_in_region(&self, region: &str) -> bool {
+        self.region.as_deref().is_none_or(|placed| placed == region)
+    }
+
     /// The template's own id, which is also the key the store holds it under.
     pub fn launch_template_id(&self) -> &str {
         self.template
@@ -3120,7 +3188,11 @@ pub fn launch_template_key<'request, E>(
     }
 }
 
-/// Resolve the one launch template a request names, by id or by name.
+/// Resolve the one launch template a request signed for `region` names, by id or by name.
+///
+/// A launch template is a regional resource: one of ANOTHER Region is resolved exactly as a
+/// template the account does not hold is — by id [`specified_launch_template_id_not_found`],
+/// by name [`invalid_launch_template_name_not_found`].
 ///
 /// The key is read first ([`launch_template_key`]), before either half is looked up. An id is
 /// SCREENED next, the way EC2 orders a malformed id ahead of an unknown one: a launch template
@@ -3135,6 +3207,7 @@ pub fn launch_template_key<'request, E>(
 /// request named. A name has no shape to be wrong, so an unknown name is simply not found.
 pub fn resolve_launch_template_id<E>(
     store: &ComAmazonawsEc2Amazonec2State,
+    region: &str,
     launch_template_id: Option<&str>,
     launch_template_name: Option<&str>,
 ) -> Result<String, crate::scaffolded::Scaffolded<E>> {
@@ -3143,13 +3216,13 @@ pub fn resolve_launch_template_id<E>(
             if !store.id_was_issued(LAUNCH_TEMPLATE_ID_PREFIX, id) {
                 return Err(invalid_launch_template_id_malformed(id));
             }
-            if !store.launch_templates.contains_key(id) {
+            if store.launch_template_in_region(region, id).is_none() {
                 return Err(specified_launch_template_id_not_found(id));
             }
             Ok(id.to_string())
         }
         LaunchTemplateKey::Name(name) => store
-            .launch_template_id_for_name(name)
+            .launch_template_id_for_name_in_region(region, name)
             .ok_or_else(invalid_launch_template_name_not_found),
     }
 }

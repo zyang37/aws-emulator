@@ -152,7 +152,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
 
         // The request's own members are checked before any resource is resolved:
         // `Description` targets `StringWithLengthBetween0And1024`, and the request walk
@@ -181,7 +183,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         let mut store = state.lock();
 
-        let Some(api) = store.apis.get_mut(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) else {
             return Err(CreateDeploymentErrorModeled::NotFoundException(
                 NotFoundException {
                     message: Some(crate::state::invalid_api_identifier_message(

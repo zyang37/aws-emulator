@@ -143,7 +143,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // The mapping key is the base path requests are matched on, so its form is
         // checked before anything is looked up: the rule is the key's alone and does not
         // depend on the store. An absent key is the root mapping of the domain.
@@ -177,7 +179,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A mapping routes to one stage of one api, so both are resolved before anything
         // is stored: a mapping is never kept against an api or a stage that does not
         // exist.
-        let Some(api) = store.apis.get(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region(&store.apis, &region, &input.api_id) else {
             return Err(not_found(&crate::state::invalid_api_identifier_message(
                 &input.api_id,
             )));

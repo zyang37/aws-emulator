@@ -222,7 +222,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -238,7 +240,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "The ID of the file system that you want to update" — the member takes an id
         // or a file-system ARN, and the store is keyed by the bare id.
         let file_system_id = efs::file_system_id_of(&input.file_system_id).to_string();
-        let Some(file_system) = state.file_systems.get_mut(&file_system_id) else {
+        let Some(file_system) = state.file_system_in_region_mut(&region, &file_system_id) else {
             return Err(UpdateFileSystemErrorModeled::FileSystemNotFound(
                 FileSystemNotFound {
                     error_code: "FileSystemNotFound".to_string(),

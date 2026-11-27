@@ -171,9 +171,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             resolve_launch_template_id,
         };
 
-        // A launch template carries no Region member, so nothing here depends on the Region
-        // the request was signed for.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request deletes versions only of a
+        // template of the Region it was signed for, and one of another Region is not found.
+        let region = crate::state::request_region(ctx.parts());
 
         // "The version numbers of one or more LAUNCH TEMPLATE VERSIONS to delete"
         // (`Versions`), so a request that names none has named nothing to delete. The member
@@ -244,7 +244,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // takes the pair shares: naming both keys, naming neither, a malformed id and an id
         // or name the account holds no template for are refused the same way here as there,
         // and no version is deleted for a request that named no template.
-        let launch_template_id = resolve_launch_template_id(&store, named_id, named_name)?;
+        let launch_template_id = resolve_launch_template_id(&store, &region, named_id, named_name)?;
 
         let record = store
             .launch_templates

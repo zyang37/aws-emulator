@@ -167,7 +167,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -187,7 +189,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // member's pattern accepts a file system or an access point, as a bare id or as
         // its ARN, and the store is keyed by the id.
         let resource = efs::tagged_resource(&input.resource_id);
-        let Some(held) = state.tags_of(resource) else {
+        let Some(held) = state.tags_of(&region, resource) else {
             return Err(does_not_exist(resource));
         };
 
@@ -202,7 +204,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Past every refusal, so this is the first write the request makes. `apply` both
         // merges the list and re-derives the `Name` the description reports from the
         // `Name` tag, so the two cannot disagree.
-        let Some(mut record) = state.tagged_record_mut(resource) else {
+        let Some(mut record) = state.tagged_record_mut(&region, resource) else {
             return Err(does_not_exist(resource));
         };
         record.apply(&input.tags);

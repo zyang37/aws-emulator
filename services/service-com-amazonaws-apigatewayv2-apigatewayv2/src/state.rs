@@ -2604,6 +2604,59 @@ pub fn invalid_api_identifier_message(api_id: &str) -> String {
     )
 }
 
+// The Region scope of the account's apis: the ONE reading of "is this api one of the Region
+// this request was signed for".
+//
+// API Gateway is a regional service reached through a regional endpoint, so an api is a
+// resource of exactly one Region — the Region the request that created it was signed for,
+// which the record carries ([`Api::region`]). A request signed for another Region neither
+// sees it in `GetApis` nor names it by id: an id naming one is refused with the very
+// sentence an id no api ever carried is ([`invalid_api_identifier_message`]), and so is every
+// child an api owns (its routes, integrations, stages, deployments, authorizers and models),
+// which are reached only through it.
+//
+// Free functions over the map rather than methods of the store, so a caller holding one api
+// still borrows only the `apis` field and keeps the store's other fields to itself.
+
+/// The api `api_id` names IN `region`, or `None` when the account holds no api of that id
+/// there — an api of another Region is as absent to this request as an id no api ever
+/// carried.
+pub fn api_in_region<'store>(
+    apis: &'store BTreeMap<String, Api>,
+    region: &str,
+    api_id: &str,
+) -> Option<&'store Api> {
+    apis.get(api_id).filter(|api| api.region == region)
+}
+
+/// The api `api_id` names IN `region`, for a WRITER; see [`api_in_region`].
+pub fn api_in_region_mut<'store>(
+    apis: &'store mut BTreeMap<String, Api>,
+    region: &str,
+    api_id: &str,
+) -> Option<&'store mut Api> {
+    apis.get_mut(api_id).filter(|api| api.region == region)
+}
+
+/// The apis the account holds IN `region`, keyed by `ApiId` in the same stable order as the
+/// whole store, so `GetApis` pages over one Region's apis exactly as it paged over all of
+/// them.
+pub fn apis_in_region<'store>(
+    apis: &'store BTreeMap<String, Api>,
+    region: &str,
+) -> BTreeMap<String, &'store Api> {
+    apis.iter()
+        .filter(|(_, api)| api.region == region)
+        .map(|(api_id, api)| (api_id.clone(), api))
+        .collect()
+}
+
+/// How many apis the account holds IN `region`: what [`MAX_APIS`], a quota per account PER
+/// REGION, is weighed against.
+pub fn api_count_in_region(apis: &BTreeMap<String, Api>, region: &str) -> usize {
+    apis.values().filter(|api| api.region == region).count()
+}
+
 /// The `IntegrationId` a route target names, when it addresses an integration of the
 /// same api (`integrations/{IntegrationId}`). `None` for a target of any other form — a
 /// target this service does not resolve to an integration references none of them.

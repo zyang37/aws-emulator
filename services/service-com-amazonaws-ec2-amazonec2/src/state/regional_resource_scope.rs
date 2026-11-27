@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CC0-1.0
 
 //! The Region scope of the account's EBS snapshots, internet gateways, Elastic IP addresses,
-//! NAT gateways and key pairs: the ONE reading of "is this resource one of the Region this
-//! request was signed for".
+//! NAT gateways, key pairs, launch templates and VPC endpoints: the ONE reading of "is this
+//! resource one of the Region this request was signed for".
 //!
 //! EC2 is a regional service reached through a regional endpoint, so every one of these is a
 //! resource of exactly one Region: a request signed for another Region neither sees it in a
@@ -19,7 +19,11 @@
 //!   named for the Region it was allocated in ([`super::network_border_group_of_region`]);
 //! - a NAT gateway by its VPC ([`ComAmazonawsEc2Amazonec2State::nat_gateway_region`]), the
 //!   way a subnet or a route table is ([`ComAmazonawsEc2Amazonec2State::vpc_is_in_region`]);
-//! - a key pair by the Region it was created in ([`super::KeyPairRecord::region`]).
+//! - a key pair by the Region it was created in ([`super::KeyPairRecord::region`]);
+//! - a launch template by the Region it was created in
+//!   ([`super::LaunchTemplateRecord::region`]) — a template belongs to no VPC;
+//! - a VPC endpoint by its VPC ([`ComAmazonawsEc2Amazonec2State::vpc_endpoint_is_in_region`]),
+//!   the way a NAT gateway is.
 //!
 //! Split out of the [`crate::state`] module root so this one concern is a file of its own,
 //! and re-exported from it, the way [`super::instance_record_in_region`] is.
@@ -28,7 +32,7 @@ use super::{
     network_border_group_of_region, ComAmazonawsEc2Amazonec2State, RecycledSnapshotRecord,
     SnapshotRecord,
 };
-use crate::ops::types::{Address, NatGateway};
+use crate::ops::types::{Address, NatGateway, VpcEndpoint};
 
 /// Whether the Elastic IP address `address` is one a request signed for `region` can see or
 /// name.
@@ -121,8 +125,34 @@ impl ComAmazonawsEc2Amazonec2State {
             .filter(|address| address_is_in_region(address, region))
     }
 
+    /// Whether the VPC endpoint `endpoint` is one a request signed for `region` can see or
+    /// name: the Region of the VPC it was created in.
+    ///
+    /// A VPC endpoint belongs to ONE VPC — `CreateVpcEndpoint` requires `VpcId` — so it is
+    /// placed in a Region the way the rest of the VPC-shaped half of this store is
+    /// ([`Self::vpc_is_in_region`]), and the endpoint and its VPC can never be reported in
+    /// different Regions. An endpoint this store cannot place is seen by no Region's caller.
+    pub fn vpc_endpoint_is_in_region(&self, endpoint: &VpcEndpoint, region: &str) -> bool {
+        self.vpc_is_in_region(endpoint.vpc_id.as_deref(), region)
+    }
+
+    /// The stored VPC endpoint `vpc_endpoint_id` names IN `region`, or `None` when the account
+    /// holds no endpoint of that id there — an endpoint of another Region is as absent to
+    /// this request as an id no endpoint ever carried.
+    pub fn vpc_endpoint_in_region(&self, region: &str, vpc_endpoint_id: &str) -> Option<&VpcEndpoint> {
+        self.vpc_endpoints
+            .get(vpc_endpoint_id)
+            .filter(|endpoint| self.vpc_endpoint_is_in_region(endpoint, region))
+    }
+
+    /// Whether the account holds a VPC endpoint of `vpc_endpoint_id` in `region`.
+    pub fn holds_vpc_endpoint_in_region(&self, region: &str, vpc_endpoint_id: &str) -> bool {
+        self.vpc_endpoint_in_region(region, vpc_endpoint_id).is_some()
+    }
+
     /// Whether `resource_id` names a snapshot, an internet gateway, an Elastic IP address, a
-    /// NAT gateway or a key pair this account holds in a Region OTHER than `region`.
+    /// NAT gateway, a key pair, a launch template or a VPC endpoint this account holds in a
+    /// Region OTHER than `region`.
     ///
     /// What `CreateTags` and `DeleteTags` ask before they resolve a resource: those resolve
     /// an id across the account's whole store, and an id of one of these kinds that is a
@@ -144,6 +174,12 @@ impl ComAmazonawsEc2Amazonec2State {
         }
         if let Some(record) = self.key_pairs.get(resource_id) {
             return !record.is_in_region(region);
+        }
+        if let Some(record) = self.launch_templates.get(resource_id) {
+            return !record.is_in_region(region);
+        }
+        if let Some(endpoint) = self.vpc_endpoints.get(resource_id) {
+            return !self.vpc_endpoint_is_in_region(endpoint, region);
         }
         false
     }

@@ -244,7 +244,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // what the WHOLE definition asks for before any of it is written: an import is
         // one call, so it either fits or it is refused. `TooManyRequestsException` is the
         // modelled error for "a limit has been exceeded" and carries the limit's name.
-        if store.apis.len() >= crate::state::MAX_APIS {
+        // The api quota is per account PER REGION: the Region this import was signed for,
+        // which the record carries ([`crate::state::Api::region`]).
+        let region = crate::state::request_region(ctx.parts());
+        if crate::state::api_count_in_region(&store.apis, &region) >= crate::state::MAX_APIS {
             return Err(too_many_requests(
                 "API",
                 format!(
@@ -261,7 +264,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
 
         let api_id = store.mint_api_id();
-        let region = crate::state::request_region(ctx.parts());
         let record = crate::state::Api {
             // An imported api speaks HTTP, so its endpoint carries that protocol's
             // scheme — the same value `CreateApi` reports for an HTTP api: the address

@@ -159,7 +159,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -182,7 +184,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .as_deref()
             .map(efs::access_point_id_of);
         if let Some(id) = wanted_access_point {
-            if !state.access_points.contains_key(id) {
+            if state.access_point_in_region(&region, id).is_none() {
                 return Err(DescribeAccessPointsErrorModeled::AccessPointNotFound(
                     AccessPointNotFound {
                         error_code: "AccessPointNotFound".to_string(),
@@ -194,7 +196,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         }
         let wanted_file_system = input.file_system_id.as_deref().map(efs::file_system_id_of);
         if let Some(id) = wanted_file_system {
-            if !state.file_systems.contains_key(id) {
+            if !state.holds_file_system_in_region(&region, id) {
                 return Err(DescribeAccessPointsErrorModeled::FileSystemNotFound(
                     FileSystemNotFound {
                         error_code: "FileSystemNotFound".to_string(),
@@ -208,11 +210,15 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // "Returns the description of a specific Amazon EFS access point if the
         // AccessPointId is provided. If you provide an EFS FileSystemId, it returns
         // descriptions of all access points for that file system" — and with neither,
-        // every access point this account holds. One lister, so a selected and an
+        // every access point this account holds in the request's Region. One lister, so a selected and an
         // unselected read report the same creation order.
         let matched: Vec<efs::AccessPoint> = match wanted_access_point {
-            Some(id) => state.access_points.get(id).cloned().into_iter().collect(),
-            None => state.access_points_of(wanted_file_system),
+            Some(id) => state
+                .access_point_in_region(&region, id)
+                .cloned()
+                .into_iter()
+                .collect(),
+            None => state.access_points_of(&region, wanted_file_system),
         };
 
         // "NextToken is present if the response is paginated. You can use NextMarker in

@@ -165,7 +165,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             // Unreachable in the assembled emulator — see the note in `create_api`.
             return Err(crate::scaffolded::Scaffolded::not_implemented(
@@ -178,7 +180,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // /v2/apis/{ApiId}/deployments/{DeploymentId}`), so the pair is one lookup: an
         // api the store does not hold carries no such deployment, and the refusal names
         // the deployment this call addressed rather than the api it is scoped by.
-        let Some(api) = store.apis.get_mut(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region_mut(&mut store.apis, &region, &input.api_id) else {
             return Err(not_found(crate::state::invalid_identifier_message(
                 crate::state::DEPLOYMENT_RESOURCE,
             )));

@@ -172,7 +172,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -182,7 +184,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         state.materialize_due_transitions(now);
 
         let file_system_id = efs::file_system_id_of(&input.file_system_id).to_string();
-        match state.file_systems.get(&file_system_id) {
+        match state.file_system_in_region(&region, &file_system_id) {
             None => {
                 return Err(DeleteFileSystemErrorModeled::FileSystemNotFound(
                     FileSystemNotFound {
@@ -226,7 +228,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(removed) = state.file_systems.remove(&file_system_id) {
             // The token is what made the create idempotent; freeing it lets the same
             // token create a new file system, as it does once AWS has deleted this one.
-            state.creation_tokens.remove(&removed.creation_token);
+            state
+                .creation_tokens
+                .remove(&efs::token_key(&region, &removed.creation_token));
         }
         Ok(DeleteFileSystemOutput)
     }

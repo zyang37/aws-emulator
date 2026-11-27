@@ -391,7 +391,12 @@ async fn each_destination_form_mints_the_file_system_it_asks_for() {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let stored = read_file_system(&efs, &destination_id).await;
+        // The destination is a file system of the destination's Region, so it is read
+        // through that Region's endpoint: EFS is regional, and another Region's file system
+        // is not one a request signed for the source's Region can name.
+        let destination_endpoint =
+            efs.in_other_region(reported["Region"].as_str().unwrap_or_default());
+        let stored = read_file_system(&destination_endpoint, &destination_id).await;
         for (member, value) in expected_file_system
             .as_object()
             .expect("an object of expectations")

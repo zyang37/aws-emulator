@@ -160,10 +160,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             VPC_ENDPOINT_TYPE_GATEWAY_LOAD_BALANCER,
         };
 
-        // `ctx` carries request metadata only; this operation reads none of it — the modelled
-        // `TrafficMirrorTarget` names no Region and no ARN of its own. The store is reached
-        // through the engine held on `self`.
-        let _ = ctx;
+        // The modelled `TrafficMirrorTarget` names no Region and no ARN of its own, but a
+        // Gateway Load Balancer endpoint it names is a REGIONAL resource (the Region of its
+        // VPC): one of another Region is not one this request can name.
+        let region = crate::state::request_region(ctx.parts());
 
         // "A Traffic Mirror target can be a network interface, a Network Load Balancer, or a
         // Gateway Load Balancer endpoint" (`CreateTrafficMirrorTarget`): a target is ONE of
@@ -296,9 +296,8 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         if let Some(gateway_load_balancer_endpoint_id) =
             input.gateway_load_balancer_endpoint_id.as_deref()
         {
-            let Some(endpoint) = store
-                .vpc_endpoints
-                .get(gateway_load_balancer_endpoint_id)
+            let Some(endpoint) =
+                store.vpc_endpoint_in_region(&region, gateway_load_balancer_endpoint_id)
             else {
                 // The sentence this service answers a named endpoint it cannot resolve with,
                 // as every reader of a `VpcEndpointId` words it: the shape's noun spelt `Vpc

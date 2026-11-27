@@ -67,7 +67,7 @@ pub fn untaggable_resource_id<E>(resource_id: &str) -> crate::scaffolded::Scaffo
     }
     /// The not-found refusal of one taggable kind, as the catalogue below holds it.
     type NotFound<E> = fn(&str) -> crate::scaffolded::Scaffolded<E>;
-    let kinds: [(&str, NotFound<E>); 27] = [
+    let kinds: [(&str, NotFound<E>); 28] = [
         ("vpc", invalid_vpc_id_not_found),
         ("subnet", invalid_subnet_id_not_found),
         ("sg", invalid_group_not_found),
@@ -113,6 +113,10 @@ pub fn untaggable_resource_id<E>(resource_id: &str) -> crate::scaffolded::Scaffo
             invalid_verified_access_instance_id_not_found,
         ),
         (VPN_CONCENTRATOR_ID_PREFIX, invalid_vpn_concentrator_id_not_found),
+        // A VPC endpoint is refused with the sentence `DescribeVpcEndpoints` words for an id
+        // it does not hold — what a tagging call names when the endpoint is gone, or is one
+        // of ANOTHER Region ([`ComAmazonawsEc2Amazonec2State::resource_is_of_another_region`]).
+        (VPC_ENDPOINT_ID_PREFIX, invalid_vpc_endpoint_id_not_found),
         // The id prefixes the crate spells WITH the separator, so that what is matched here
         // is the prefix alone ([`prefixed_id_is_well_formed`] reads the separator itself).
         (

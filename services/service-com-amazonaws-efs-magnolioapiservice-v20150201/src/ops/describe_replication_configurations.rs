@@ -144,7 +144,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -162,7 +164,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             // that matches none of them is `ReplicationNotFound`, whether the id names
             // a file system without a configuration or no file system at all. Nothing
             // on this path raises `FileSystemNotFound`.
-            if state.replication_of(id).is_none() {
+            if !state
+                .replication_of(id)
+                .is_some_and(|replication| replication.is_seen_in(&region))
+            {
                 return Err(replication_not_found());
             }
         }
@@ -170,6 +175,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         let matched: Vec<&efs::ReplicationConfiguration> = state
             .replications_in_order()
             .into_iter()
+            .filter(|replication| replication.is_seen_in(&region))
             .filter(|replication| wanted.is_none_or(|id| replication.holds(id)))
             .collect();
 

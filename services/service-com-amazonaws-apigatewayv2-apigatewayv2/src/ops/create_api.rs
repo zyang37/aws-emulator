@@ -380,13 +380,16 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // Minting the api's id is all the store is held for here, in a block of its own, so
         // the guard is out of scope before the socket below is opened: opening one is the
         // core's work and is awaited, and no state guard may be held across an await.
+        // The Region the api is created in: the one this request was signed for. AWS's quota
+        // is weighed per Region, and the record carries it ([`crate::state::Api::region`]).
+        let region = crate::state::request_region(ctx.parts());
         let api_id = {
             let mut store = state.lock();
 
             // Bound the growth a caller drives: AWS's published quota is 600 APIs per
             // account per Region, and `TooManyRequestsException` is the modelled error for
             // "a limit has been exceeded" (it carries the limit's name in `LimitType`).
-            if store.apis.len() >= crate::state::MAX_APIS {
+            if crate::state::api_count_in_region(&store.apis, &region) >= crate::state::MAX_APIS {
                 return Err(CreateApiErrorModeled::TooManyRequestsException(
                     TooManyRequestsException {
                         limit_type: Some("API".to_string()),
@@ -469,7 +472,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // than the limit the modelled refusal names. The socket this request opened is
         // forgotten with the refusal, so nothing stays listening for an api that was not
         // created.
-        if store.apis.len() >= crate::state::MAX_APIS {
+        if crate::state::api_count_in_region(&store.apis, &region) >= crate::state::MAX_APIS {
             store.websocket_transport.forget_api(&api_id);
             return Err(CreateApiErrorModeled::TooManyRequestsException(
                 TooManyRequestsException {
@@ -482,7 +485,6 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             )
             .into());
         }
-        let region = crate::state::request_region(ctx.parts());
         let api_endpoint = match (announced_socket.as_deref(), published_plane.as_deref()) {
             (Some(authority), _) => {
                 crate::state::websocket_transport::announced_endpoint(authority)

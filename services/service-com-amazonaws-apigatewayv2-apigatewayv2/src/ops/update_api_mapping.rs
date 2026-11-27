@@ -142,7 +142,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // The mapping key is the base path requests are matched on, so a key the request
         // carries is checked for its form before anything is looked up: the rule is the
         // key's alone and does not depend on the store. A request that carries no key
@@ -195,7 +197,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // PAIR the patch would leave behind is weighed against the store — not only the
         // members the request happened to carry: moving a mapping to another api is
         // refused unless that api holds the stage the mapping would still route to.
-        let Some(api) = store.apis.get(&api_id) else {
+        let Some(api) = crate::state::api_in_region(&store.apis, &region, &api_id) else {
             return Err(not_found(&crate::state::invalid_api_identifier_message(
                 &api_id,
             )));

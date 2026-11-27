@@ -139,7 +139,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for, so the listing is
+        // of that Region's apis alone ([`crate::state::apis_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         let max_results = crate::state::parse_max_results(input.max_results.as_deref())
             .map_err(|message| -> Self::Error {
                 GetApisErrorModeled::BadRequestException(BadRequestException {
@@ -154,8 +156,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         };
         // A reporting operation: it reads the store and writes nothing.
         let store = state.lock();
+        let regional = crate::state::apis_in_region(&store.apis, &region);
         let (page, next_token) = crate::state::page(
-            &store.apis,
+            &regional,
             &crate::state::page_scope(&["apis"]),
             input.next_token.as_deref(),
             max_results,
@@ -168,7 +171,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         })?;
 
         Ok(GetApisOutput {
-            items: Some(page.into_iter().map(crate::state::Api::to_wire).collect()),
+            items: Some(page.into_iter().map(|api| api.to_wire()).collect()),
             next_token,
         })
     }

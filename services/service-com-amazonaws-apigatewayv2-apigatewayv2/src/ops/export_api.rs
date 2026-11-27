@@ -167,7 +167,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         input: Self::Input,
         ctx: &smithy_server_runtime::OperationContext<'_>,
     ) -> Result<Self::Output, Self::Error> {
-        let _ = ctx;
+        // An api is a resource of the Region this request was signed for: one of another
+        // Region is not found here ([`crate::state::api_in_region`]).
+        let region = crate::state::request_region(ctx.parts());
         // What the request asks for is resolved against the three catalogs this
         // operation's own members document, BEFORE the store is read: a request naming a
         // specification, an output type or an export version this service does not serve
@@ -205,7 +207,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // A reporting operation: it reads the store and writes nothing, so exporting an
         // api leaves every later caller seeing exactly what this one saw.
         let store = state.lock();
-        let Some(api) = store.apis.get(&input.api_id) else {
+        let Some(api) = crate::state::api_in_region(&store.apis, &region, &input.api_id) else {
             return Err(not_found(crate::state::invalid_api_identifier_message(
                 &input.api_id,
             )));

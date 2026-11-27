@@ -142,9 +142,10 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             held_launch_template_version, require_service_state, resolve_launch_template_id,
         };
 
-        // Nothing here depends on the Region: a launch template carries no Region member,
-        // and the principal `CreatedBy` reports is an IAM ARN, which is global.
-        let _ = ctx;
+        // A launch template is a REGIONAL resource: this request modifies only a template of
+        // the Region it was signed for, and one of another Region is not found. (The
+        // principal `CreatedBy` reports is an IAM ARN, which is global.)
+        let region = crate::state::request_region(ctx.parts());
 
         // Documented on `ClientToken`: "Constraint: Maximum 128 ASCII characters." The model
         // declares no `@length`, so the handler is the only place the bound can exist — the
@@ -181,7 +182,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // id and an id or name the account does not hold are all refused the same way here as
         // there. Resolving reads only.
         let launch_template_id =
-            resolve_launch_template_id(&store, launch_template_id, launch_template_name)?;
+            resolve_launch_template_id(&store, &region, launch_template_id, launch_template_name)?;
 
         // "Modifies a launch template. You can specify which version of the launch template
         // to set as the default version" — the default version is the one modification this

@@ -155,7 +155,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
     ) -> Result<Self::Output, Self::Error> {
         use crate::state as efs;
 
-        let _ = ctx;
+        // EFS is regional: every id this request names is resolved in the Region it was
+        // signed for, and a resource of another Region is as absent as an unknown id.
+        let region = crate::state::request_region(ctx.parts());
         let Some(state) = crate::state::service_state(&*self.engine) else {
             return Err(internal_server_error());
         };
@@ -168,7 +170,7 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
         // pattern accepts a bare `fs-…` id or a file-system ARN, and the store is keyed
         // by the id.
         let file_system_id = efs::file_system_id_of(&input.file_system_id);
-        let Some(file_system) = state.file_systems.get(file_system_id) else {
+        let Some(file_system) = state.file_system_in_region(&region, file_system_id) else {
             return Err(not_found(format!(
                 "File system {file_system_id} does not exist"
             )));

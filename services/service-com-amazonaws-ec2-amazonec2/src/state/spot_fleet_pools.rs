@@ -79,8 +79,11 @@ pub fn spot_fleet_template_pools<E>(
                  launchTemplateSpecification",
             ));
         };
+        // A launch template is regional: a fleet of `region` launches only from a template
+        // of that Region, and one of another Region is not found.
         let template_id = resolve_launch_template_id(
             store,
+            region,
             specification.launch_template_id.as_deref(),
             specification.launch_template_name.as_deref(),
         )?;

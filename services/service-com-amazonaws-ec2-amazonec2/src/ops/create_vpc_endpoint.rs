@@ -800,7 +800,9 @@ impl<Eng: ::std::marker::Send + ::std::marker::Sync + 'static> smithy_server_run
             .client_token
             .as_deref()
             .and_then(|token| store.vpc_endpoint_client_tokens.get(token))
-            .and_then(|endpoint_id| store.vpc_endpoints.get(endpoint_id))
+            // Only an endpoint of THIS Region is a replay: one of another Region is not one
+            // this request can name.
+            .and_then(|endpoint_id| store.vpc_endpoint_in_region(&region, endpoint_id))
             .cloned();
         if let Some(stored) = replayed {
             let stored_group_ids: Vec<Option<String>> = stored

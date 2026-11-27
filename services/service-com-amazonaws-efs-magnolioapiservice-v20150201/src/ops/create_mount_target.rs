@@ -544,7 +544,8 @@ fn own_record_refusal(
 ) -> Result<Option<String>, CreateMountTargetError> {
     use crate::state as efs;
 
-    let Some(file_system) = state.file_systems.get(file_system_id) else {
+    // A file system of another Region is as absent to this request as an unknown id.
+    let Some(file_system) = state.file_system_in_region(region, file_system_id) else {
         return Err(
             CreateMountTargetErrorModeled::FileSystemNotFound(FileSystemNotFound {
                 error_code: "FileSystemNotFound".to_string(),
