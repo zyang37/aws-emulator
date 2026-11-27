@@ -1434,7 +1434,7 @@ where
 /// credential scope named, which `crate::state::request_region` has already narrowed to the
 /// characters a Region name is made of. The credentials are the emulator's own; the caller's
 /// `Authorization` header is never forwarded.
-fn in_process_lambda(
+pub(super) fn in_process_lambda(
     ctx: &smithy_server_runtime::OperationContext<'_>,
     region: &str,
 ) -> ::aws_sdk_lambda::Client {

@@ -2112,6 +2112,17 @@ const CREATE_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
     ("AWS::DynamoDB::Table", &["TableName", "KeySchema"]),
     ("AWS::EC2::VPC", &["CidrBlock", "Ipv4IpamPoolId"]),
     ("AWS::Kinesis::Stream", &["Name"]),
+    // A mapping's SOURCE and where in it polling starts are settled when AWS Lambda makes the
+    // mapping: `UpdateEventSourceMapping` carries no member for any of them.
+    (
+        "AWS::Lambda::EventSourceMapping",
+        &[
+            "EventSourceArn",
+            "StartingPosition",
+            "StartingPositionTimestamp",
+            "SelfManagedEventSource",
+        ],
+    ),
     ("AWS::Logs::LogGroup", &["LogGroupName"]),
     ("AWS::S3::Bucket", &["BucketName", "ObjectLockEnabled"]),
     ("AWS::SecretsManager::Secret", &["Name"]),
@@ -2174,6 +2185,7 @@ const READ_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
     ("AWS::CloudWatch::Alarm", &["Arn"]),
     ("AWS::DynamoDB::Table", &["Arn", "StreamArn"]),
     ("AWS::IAM::ManagedPolicy", &["PolicyArn", "PolicyId", "AttachmentCount", "CreateDate", "DefaultVersionId", "IsAttachable", "PermissionsBoundaryUsageCount", "UpdateDate"]),
+    ("AWS::Lambda::EventSourceMapping", &["Id", "EventSourceMappingArn"]),
     ("AWS::Lambda::Function", &["Arn", "SnapStartResponse"]),
     ("AWS::Logs::LogGroup", &["Arn"]),
     ("AWS::S3::Bucket", &["Arn", "DomainName", "DualStackDomainName", "RegionalDomainName", "WebsiteURL"]),

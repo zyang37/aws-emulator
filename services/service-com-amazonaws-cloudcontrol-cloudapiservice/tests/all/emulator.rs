@@ -374,6 +374,22 @@ impl Emulator {
         })
     }
 
+    /// One emulator with the service that OWNS `AWS::Lambda::EventSourceMapping` mounted
+    /// beside this one, and the Amazon SQS service whose queues such a mapping polls: AWS
+    /// Lambda reads the queue a mapping names before it creates the mapping, so a mapping can
+    /// only be made on a queue that service holds.
+    pub(crate) fn with_lambda_and_sqs() -> Self {
+        Self::mounted(|router, engine| {
+            router.register_service(
+                service_com_amazonaws_lambda_awsgirapiservice::EmulatedService::new(Arc::clone(
+                    &engine,
+                )),
+            );
+            router
+                .register_service(service_com_amazonaws_sqs_amazonsqs::EmulatedService::new(engine));
+        })
+    }
+
     /// One request to the AWS Lambda service's own API — the OWNING service's own API, the
     /// one a client uses when it is not going through Cloud Control API.
     ///
