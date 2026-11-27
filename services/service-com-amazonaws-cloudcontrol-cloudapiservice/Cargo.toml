@@ -68,6 +68,12 @@ aws-sdk-apigatewayv2 = { version = "1", default-features = false, features = ["r
 # callback (`state::owning_api::functions`). No network client feature: the transport is the
 # emulator's own.
 aws-sdk-lambda = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
+# And `AWS::RDS::DBInstance`, whose create provisions a database engine and whose own lifecycle
+# Amazon RDS reports (`creating`, `modifying`, `deleting`): the DB instance is created, read,
+# modified and removed by that service's own calls, dispatched in process over the framework's
+# callback (`state::owning_api::db_instances`). No network client feature: the transport is the
+# emulator's own.
+aws-sdk-rds = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
 # Writes the .zip deployment package an `AWS::Lambda::Function` whose model states INLINE
 # source text is created from: the schema's `Code.ZipFile` is that text, while the API member
 # is the bytes of an archive, so the archive is built with the maintained implementation of
@@ -122,6 +128,11 @@ service-com-amazonaws-cloudformation-cloudformation = { workspace = true }
 # mounts it beside this one on the same engine and drives the function through its own API —
 # `CreateFunction`, `GetFunction` and `UpdateFunctionCode` — while Cloud Control API reads it.
 service-com-amazonaws-lambda-awsgirapiservice = { workspace = true }
+# The service that OWNS `AWS::RDS::DBInstance`, for the same reason: a suite about that type
+# mounts it beside this one on the same engine and drives the DB instance through its own API —
+# `CreateDBInstance`, `DescribeDBInstances` and `DeleteDBInstance` — while Cloud Control API
+# reads it.
+service-com-amazonaws-rds-amazonrdsv19 = { workspace = true }
 # The test harness drives the services that OWN some resource types over their own
 # `awsQuery` wire, whose form values are percent-encoded by this crate rather than by an
 # encoder of ours.

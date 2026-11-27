@@ -88,6 +88,13 @@ pub(crate) const IAM_SIGNING_NAME: &str = "iam";
 /// The API version an `awsQuery` call of that service carries, as its model declares it.
 pub(crate) const IAM_API_VERSION: &str = "2010-05-08";
 
+/// The sigv4 signing name of the Amazon RDS service, which OWNS the DB instances
+/// `AWS::RDS::DBInstance` names.
+pub(crate) const RDS_SIGNING_NAME: &str = "rds";
+
+/// The API version an `awsQuery` call of that service carries, as its model declares it.
+pub(crate) const RDS_API_VERSION: &str = "2014-10-31";
+
 /// The sigv4 signing name of the Step Functions service, whose own store holds the state
 /// machines `AWS::StepFunctions::StateMachine` names.
 pub(crate) const SFN_SIGNING_NAME: &str = "states";
@@ -292,6 +299,45 @@ impl Emulator {
             .method("POST")
             .uri("/")
             .header("host", format!("{IAM_SIGNING_NAME}.localhost"))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("authorization", authorization)
+            .body(Bytes::from(body))
+            .expect("a well-formed request");
+        let response = self.router.dispatch(request).await;
+        (
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body()).to_string(),
+        )
+    }
+
+    /// One emulator with the service that OWNS `AWS::RDS::DBInstance` mounted beside this one.
+    pub(crate) fn with_rds() -> Self {
+        Self::mounted(|router, engine| {
+            router.register_service(
+                service_com_amazonaws_rds_amazonrdsv19::EmulatedService::new(engine),
+            );
+        })
+    }
+
+    /// One operation of the Amazon RDS service — the OWNING service's own API — which speaks
+    /// `awsQuery` like IAM: a form-encoded `POST` naming the action, answered with an XML
+    /// envelope handed back as the `(status, body)` text it is.
+    pub(crate) async fn rds(&self, action: &str, params: &[(&str, &str)]) -> (u16, String) {
+        let mut body = format!("Action={action}&Version={RDS_API_VERSION}");
+        for (name, value) in params {
+            body.push('&');
+            body.push_str(name);
+            body.push('=');
+            body.push_str(&form_encoded(value));
+        }
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260101/{SIGNING_REGION}/\
+             {RDS_SIGNING_NAME}/aws4_request, SignedHeaders=host, Signature=00"
+        );
+        let request = http::Request::builder()
+            .method("POST")
+            .uri("/")
+            .header("host", format!("{RDS_SIGNING_NAME}.localhost"))
             .header("content-type", "application/x-www-form-urlencoded")
             .header("authorization", authorization)
             .body(Bytes::from(body))

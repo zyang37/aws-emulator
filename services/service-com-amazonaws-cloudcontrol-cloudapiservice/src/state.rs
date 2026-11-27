@@ -2124,6 +2124,25 @@ const CREATE_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
         ],
     ),
     ("AWS::Logs::LogGroup", &["LogGroupName"]),
+    (
+        "AWS::RDS::DBInstance",
+        &[
+            "BackupTarget",
+            "CharacterSetName",
+            "CustomIAMInstanceProfile",
+            "DBClusterIdentifier",
+            "DBInstanceIdentifier",
+            "DBName",
+            "DBSubnetGroupName",
+            "DBSystemId",
+            "KmsKeyId",
+            "MasterUsername",
+            "NcharCharacterSetName",
+            "SourceRegion",
+            "StorageEncrypted",
+            "Timezone",
+        ],
+    ),
     ("AWS::S3::Bucket", &["BucketName", "ObjectLockEnabled"]),
     ("AWS::SecretsManager::Secret", &["Name"]),
     ("AWS::SNS::Topic", &["TopicName", "FifoTopic"]),
@@ -2188,6 +2207,10 @@ const READ_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
     ("AWS::Lambda::EventSourceMapping", &["Id", "EventSourceMappingArn"]),
     ("AWS::Lambda::Function", &["Arn", "SnapStartResponse"]),
     ("AWS::Logs::LogGroup", &["Arn"]),
+    // `AWS::RDS::DBInstance`: the top-level `readOnlyProperties` (the schema's pointers into
+    // `AdditionalStorageVolumes` and `MasterUserSecret` name members of properties this
+    // emulator's handler neither applies nor reports).
+    ("AWS::RDS::DBInstance", &["AutomaticRestartTime", "CertificateDetails", "Endpoint", "DbiResourceId", "DBInstanceArn", "DBInstanceStatus", "InstanceCreateTime", "IsStorageConfigUpgradeAvailable", "LatestRestorableTime", "ListenerEndpoint", "PercentProgress", "ReadReplicaDBClusterIdentifiers", "ReadReplicaDBInstanceIdentifiers", "ResumeFullAutomationModeTime", "SecondaryAvailabilityZone", "StatusInfos", "StorageOperationStatus", "StorageOperationPercentProgress"]),
     ("AWS::S3::Bucket", &["Arn", "DomainName", "DualStackDomainName", "RegionalDomainName", "WebsiteURL"]),
     ("AWS::SecretsManager::Secret", &["Id"]),
     ("AWS::SNS::Topic", &["TopicArn"]),
@@ -2301,6 +2324,31 @@ const WRITE_ONLY_PROPERTIES: &[(&str, &[&str])] = &[
             "Code/SourceKMSKeyArn",
             "Code/ZipFile",
             "SnapStart",
+        ],
+    ),
+    // `AWS::RDS::DBInstance`: the secrets a create states (the master password above all), the
+    // sources a DB instance is restored or replicated from, and the switches about how a call
+    // is made rather than what the DB instance is — none of which `rds:DescribeDBInstances`,
+    // the call the type's read handler reads a DB instance with, reports.
+    (
+        "AWS::RDS::DBInstance",
+        &[
+            "AllowMajorVersionUpgrade",
+            "AutomaticBackupReplicationKmsKeyId",
+            "CertificateRotationRestart",
+            "DBSnapshotIdentifier",
+            "DeleteAutomatedBackups",
+            "MasterUserAuthenticationType",
+            "MasterUserPassword",
+            "RestoreTime",
+            "SourceDBInstanceAutomatedBackupsArn",
+            "SourceDBInstanceIdentifier",
+            "SourceDbiResourceId",
+            "SourceRegion",
+            "TdeCredentialPassword",
+            "UseDefaultProcessorFeatures",
+            "UseLatestRestorableTime",
+            "ApplyImmediately",
         ],
     ),
     // `AWS::SSM::Parameter`: the properties the type's read handler, which reads a
